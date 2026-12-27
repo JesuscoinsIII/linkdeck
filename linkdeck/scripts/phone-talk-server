@@ -1,0 +1,119 @@
+#!/usr/bin/python3 -I
+"""phone-talk-server: send this computer's microphone to the phone's browser.
+
+Serves a small page plus a live raw-audio stream. It listens only on the address
+it is given (the Tailscale one), so nobody on the local (hotel/cafe) network can reach it.
+Started and stopped by `phone-audio talk` / `phone-audio talk-off`.
+"""
+import os, subprocess, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOST = os.environ.get("TALK_HOST", "127.0.0.1")
+PORT = int(os.environ.get("TALK_PORT", "8790"))
+SOURCE = os.environ.get("TALK_SOURCE", "@DEFAULT_SOURCE@")
+RATE = 24000
+CHUNK = RATE * 2 // 50  # 20 ms of 16-bit mono
+
+PAGE = """<!doctype html><html><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Computer mic</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;display:flex;
+flex-direction:column;align-items:center;justify-content:center;min-height:100vh;gap:1.2rem;padding:1rem;text-align:center}
+button{font-size:1.4rem;padding:1.2rem 2rem;border-radius:1rem;border:0;background:#2e7d32;color:#fff}
+button.on{background:#b71c1c}#s{color:#aaa}#m{width:80%;max-width:320px;height:10px;background:#333;border-radius:5px;overflow:hidden}
+#l{height:100%;width:0;background:#4caf50}
+</style></head><body>
+<h2>Computer microphone</h2>
+<button id=b>Tap to listen</button>
+<div id=m><div id=l></div></div>
+<div id=s>Stopped</div>
+<script>
+const RATE=__RATE__, b=document.getElementById('b'), s=document.getElementById('s'), l=document.getElementById('l');
+let ctx=null, ctl=null, on=false;
+async function run(){
+  while(on){
+    try{
+      ctl=new AbortController();
+      const r=await fetch('/stream',{signal:ctl.signal,cache:'no-store'});
+      const rd=r.body.getReader(); let odd=null, t=0;
+      s.textContent='Live';
+      for(;;){
+        const {value,done}=await rd.read(); if(done) break;
+        let v=value;
+        if(odd){const j=new Uint8Array(v.length+1); j[0]=odd[0]; j.set(v,1); v=j; odd=null;}
+        if(v.length%2){odd=v.slice(-1); v=v.slice(0,-1);}
+        if(!v.length) continue;
+        const i16=new Int16Array(v.buffer,v.byteOffset,v.length/2);
+        const now=ctx.currentTime;
+        if(t>now+0.5){continue;}            // fell behind: drop to keep delay short
+        if(t<now+0.03){t=now+0.12;}         // (re)start with a small safety buffer
+        const buf=ctx.createBuffer(1,i16.length,RATE), ch=buf.getChannelData(0); let pk=0;
+        for(let i=0;i<i16.length;i++){const x=i16[i]/32768; ch[i]=x; const a=x<0?-x:x; if(a>pk)pk=a;}
+        l.style.width=Math.min(100,pk*140)+'%';
+        const src=ctx.createBufferSource(); src.buffer=buf; src.connect(ctx.destination); src.start(t);
+        t+=buf.duration;
+      }
+    }catch(e){}
+    if(on){s.textContent='Reconnecting...'; await new Promise(r=>setTimeout(r,1000));}
+  }
+}
+b.onclick=async()=>{
+  if(!on){on=true; ctx=ctx||new AudioContext({sampleRate:RATE}); await ctx.resume();
+    b.textContent='Stop'; b.className='on'; s.textContent='Connecting...'; run();}
+  else{on=false; if(ctl)ctl.abort(); b.textContent='Tap to listen'; b.className=''; s.textContent='Stopped'; l.style.width=0;}
+};
+</script></body></html>""".replace("__RATE__", str(RATE)).encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        print(self.client_address[0], fmt % args, flush=True)
+
+    def do_GET(self):
+        if self.path == "/stream":
+            self.stream()
+        elif self.path in ("/", "/index.html"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(PAGE)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(PAGE)
+        else:
+            self.send_error(404)
+
+    def stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        rec = subprocess.Popen(
+            ["parec", "-d", SOURCE, "--raw", "--format=s16le", "--rate=%d" % RATE,
+             "--channels=1", "--latency-msec=30", "--client-name=phone-talk"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            while True:
+                data = rec.stdout.read(CHUNK)
+                if not data:
+                    break
+                self.wfile.write(data)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            rec.kill()
+            rec.wait()
+
+
+def main():
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv.daemon_threads = True
+    print("serving mic %s on http://%s:%d/" % (SOURCE, HOST, PORT), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+main()

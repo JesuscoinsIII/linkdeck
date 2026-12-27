@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Camera · LinkDeck{% endblock %}
+{% block main %}
+<h1>Camera</h1>
+<section class="panel">
+  <h2>Take a photo</h2>
+  <div class="row wrap">
+    {% for id, s in sources.items() if s[1] %}
+    <button data-post="{{ url_for('camera.photo', source=id) }}" data-out="out">📸 {{ s[0] }}</button>
+    {% endfor %}
+  </div>
+</section>
+<section class="panel">
+  <h2>Record</h2>
+  <div class="row wrap">
+    {% for id, s in sources.items() %}
+    <button data-post="{{ url_for('camera.record', source=id) }}" data-out="out">🔴 {{ s[0] }}</button>
+    {% endfor %}
+  </div>
+  <div class="row wrap">
+    <button class="danger" data-post="{{ url_for('camera.stop') }}" data-out="out">⏹ Stop all recordings</button>
+    <button data-get="{{ url_for('camera.status') }}" data-out="out">Status</button>
+  </div>
+  <p class="dim small">Recordings stop by themselves after 30 minutes. Phone cameras and screen need Wireless debugging on.</p>
+</section>
+<pre id="out" class="out" hidden></pre>
+<p class="dim small">Photos and videos are saved in the shared folder: see them in
+<a href="{{ url_for('studio.index') }}">Studio</a> or <a href="{{ url_for('files.index') }}">Files</a>.</p>
+{% endblock %}

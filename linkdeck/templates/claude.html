@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Claude · LinkDeck{% endblock %}
+{% block main %}
+<h1>Claude</h1>
+{% if not installed %}
+<p class="panel warn">Claude Code is not installed on this computer, so requests cannot run yet.</p>
+{% endif %}
+<section class="panel">
+  {% if voice %}
+  <button id="mic" class="go">Tap to speak</button>
+  {% endif %}
+  <p id="hint" class="dim small">{% if voice %}Tap, say what you want done, tap again.{% else %}Type a request. (Dictation needs faster-whisper: see the README.){% endif %}</p>
+  <textarea id="text" placeholder="What should Claude do on this computer?"></textarea>
+  <div class="row">
+    <button id="send" class="primary" disabled>Send to Claude</button>
+    <button id="stop" class="danger" hidden>Stop Claude</button>
+  </div>
+  <label class="dim small"><input type="checkbox" id="fresh"> Start a new conversation (forget earlier requests)</label>
+  <p class="dim small">Runs in <code>{{ cfg.claude_dir }}</code> with permission mode <code>{{ cfg.claude_mode }}</code>.</p>
+</section>
+<div id="log" class="log"></div>
+
+<section class="panel" style="margin-top:16px">
+  <h2>Health summary</h2>
+  <p class="dim small">Claude reads this computer's status and recent errors and sums them up. It gets no tools for this.</p>
+  <button data-post="{{ url_for('claude.health') }}" data-out="out">Check health</button>
+</section>
+<section class="panel">
+  <h2>Remote control</h2>
+  <p class="dim small">Start a Claude Code session here that you drive from the Claude app's Code tab.</p>
+  <div class="row wrap">
+    <button data-post="{{ url_for('claude.remote', action='start') }}" data-out="out">Start</button>
+    <button class="quiet" data-post="{{ url_for('claude.remote', action='stop') }}" data-out="out">Stop</button>
+    <button data-post="{{ url_for('claude.remote', action='status') }}" data-out="out">Status</button>
+  </div>
+</section>
+<pre id="out" class="out" hidden></pre>
+{% endblock %}
+{% block script %}
+<script>
+const API = {state: {{ url_for('claude.state')|tojson }}, job: {{ url_for('claude.job', job_id='ID')|tojson }},
+  run: {{ url_for('claude.run')|tojson }}, stop: {{ url_for('claude.stop')|tojson }}, transcribe: {{ url_for('claude.transcribe')|tojson }}};
+const $ = id => document.getElementById(id);
+const mic = $('mic'), hint = $('hint'), text = $('text'), send = $('send'), stop = $('stop'), fresh = $('fresh'), log = $('log');
+let rec = null, chunks = [], stream = null, busy = false, t0 = 0, tick = null;
+
+function setBusy(b) { busy = b; send.disabled = b || !text.value.trim(); stop.hidden = !b; if (mic) mic.disabled = b; }
+text.oninput = () => { send.disabled = busy || !text.value.trim(); };
+
+if (mic) mic.onclick = async () => {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  if (!navigator.mediaDevices) { hint.textContent = 'This browser only allows the microphone on https pages (or localhost).'; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false}});
+  } catch (e) { hint.textContent = 'Microphone blocked: allow it for this site in the browser, then tap again.'; return; }
+  chunks = []; rec = new MediaRecorder(stream);
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = async () => {
+    clearInterval(tick); stream.getTracks().forEach(t => t.stop());
+    mic.classList.remove('rec'); mic.textContent = 'Tap to speak'; mic.disabled = true; hint.textContent = 'Turning speech into text…';
+    try {
+      const r = await fetch(API.transcribe, {method: 'POST', body: new Blob(chunks, {type: rec.mimeType})});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.output || 'failed');
+      if (j.text) { text.value = (text.value.trim() ? text.value.trim() + ' ' : '') + j.text; hint.textContent = 'Check the words, then Send. (' + j.seconds + 's to transcribe)'; }
+      else hint.textContent = 'No speech heard. Try again, closer to the microphone.';
+    } catch (e) { hint.textContent = 'Could not transcribe: ' + e.message; }
+    mic.disabled = busy; text.oninput();
+  };
+  rec.start(); t0 = Date.now(); mic.classList.add('rec');
+  tick = setInterval(() => { mic.textContent = 'Listening ' + Math.floor((Date.now() - t0) / 1000) + 's — tap to finish'; }, 250);
+  mic.textContent = 'Listening — tap to finish'; hint.textContent = '';
+};
+
+function card(you) {
+  const d = document.createElement('div'); d.className = 'panel';
+  for (const c of ['you', 'act', 'ans']) { const x = document.createElement('div'); x.className = c; d.append(x); }
+  d.children[0].textContent = 'You: ' + you; log.prepend(d); return d;
+}
+async function follow(id, d) {
+  for (;;) {
+    await new Promise(r => setTimeout(r, 1500));
+    let j; try { j = await (await fetch(API.job.replace('ID', id))).json(); } catch (e) { continue; }
+    if (j.status === 'running') { d.children[1].textContent = 'Working ' + j.seconds + 's\n' + j.activity.slice(-3).join('\n'); continue; }
+    d.children[1].textContent = ''; d.children[2].textContent = j.result || j.output || '';
+    if (j.status !== 'done') d.children[2].classList.add('bad');
+    setBusy(false); return;
+  }
+}
+send.onclick = async () => {
+  const t = text.value.trim(); if (!t || busy) return;
+  setBusy(true); const d = card(t); d.children[1].textContent = 'Sending…';
+  const j = await linkdeckCall(API.run, 'POST', {text: t, new: fresh.checked});
+  if (j.id) { text.value = ''; fresh.checked = false; follow(j.id, d); }
+  else { d.children[1].textContent = ''; d.children[2].textContent = j.output || 'Failed.'; d.children[2].classList.add('bad'); setBusy(false); }
+};
+stop.onclick = () => fetch(API.stop, {method: 'POST'});
+
+// If the page is reopened while Claude is still working, pick the job back up.
+fetch(API.state).then(r => r.json()).then(s => { if (s.running) { setBusy(true); follow(s.running.id, card(s.running.text)); } }).catch(() => {});
+</script>
+{% endblock %}

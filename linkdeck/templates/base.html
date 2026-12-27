@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161a">
+<title>{% block title %}LinkDeck{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ url_for('home') }}">LinkDeck</a>
+  <nav>
+    {% for t in tools %}
+    <a href="{{ url_for(t.id + '.index') }}" {% if request.blueprint == t.id %}class="here"{% endif %} title="{{ t.title }}">
+      <span class="ico">{{ t.icon }}</span><span class="lbl">{{ t.title }}</span></a>
+    {% endfor %}
+  </nav>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer>
+  LinkDeck {{ version }}
+  {% if session.get('ok') %}· <form method="post" action="{{ url_for('auth.logout') }}" class="inline"><button class="link">Sign out</button></form>{% endif %}
+</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+{% block script %}{% endblock %}
+</body>
+</html>

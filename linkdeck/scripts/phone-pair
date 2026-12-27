@@ -1,0 +1,106 @@
+#!/usr/bin/python3 -I
+"""phone-pair: (re)pair the phone with this computer over Bluetooth.
+
+The phone's Bluetooth address comes from LINKDECK_BT_MAC.
+
+Removes the old pairing, makes the computer visible for up to 5 minutes and
+accepts a pairing request from the phone's address only. On the phone:
+Settings > Connected devices > Pair new device > tap this computer > Pair.
+"""
+import os, subprocess, sys
+import dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+
+MAC = os.environ.get("LINKDECK_BT_MAC", "")
+if not MAC:
+    sys.exit("phone-pair: LINKDECK_BT_MAC is not set")
+DEV = "/org/bluez/hci0/dev_" + MAC.replace(":", "_")
+AGENT = "/phonepair/agent"
+WINDOW = int(sys.argv[1]) if len(sys.argv) > 1 else 300  # seconds
+
+
+class Rejected(dbus.DBusException):
+    _dbus_error_name = "org.bluez.Error.Rejected"
+
+
+def check(device):
+    if str(device) != DEV:
+        print("rejected request from", device, flush=True)
+        raise Rejected("not the phone")
+
+
+class Agent(dbus.service.Object):
+    @dbus.service.method("org.bluez.Agent1", in_signature="ou", out_signature="")
+    def RequestConfirmation(self, device, passkey):
+        check(device)
+        print("accepting pairing, code %06d (confirm it on the phone)" % passkey, flush=True)
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="o", out_signature="")
+    def RequestAuthorization(self, device):
+        check(device)
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="os", out_signature="")
+    def AuthorizeService(self, device, uuid):
+        check(device)
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="", out_signature="")
+    def Cancel(self):
+        print("phone cancelled the request", flush=True)
+
+    @dbus.service.method("org.bluez.Agent1", in_signature="", out_signature="")
+    def Release(self):
+        pass
+
+
+def btctl(*args):
+    subprocess.run(["bluetoothctl", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
+
+def paired(bus):
+    try:
+        props = dbus.Interface(bus.get_object("org.bluez", DEV), "org.freedesktop.DBus.Properties")
+        return bool(props.Get("org.bluez.Device1", "Paired"))
+    except dbus.DBusException:
+        return False
+
+
+def main():
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    loop = GLib.MainLoop()
+    result = {"ok": False}
+
+    btctl("remove", MAC)  # the old key is useless once the phone has forgotten us
+    Agent(bus, AGENT)
+    mgr = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), "org.bluez.AgentManager1")
+    mgr.RegisterAgent(AGENT, "DisplayYesNo")
+    mgr.RequestDefaultAgent(AGENT)
+    btctl("power", "on"); btctl("pairable", "on"); btctl("discoverable", "on")
+    print("waiting up to %d s: pair with this computer from the phone now" % WINDOW, flush=True)
+
+    def poll():
+        if paired(bus):
+            result["ok"] = True
+            loop.quit()
+            return False
+        return True
+
+    GLib.timeout_add_seconds(2, poll)
+    GLib.timeout_add_seconds(WINDOW, loop.quit)
+    loop.run()
+
+    if result["ok"]:
+        # stay registered briefly so the phone's first profile connections are authorised
+        btctl("trust", MAC)
+        GLib.timeout_add_seconds(8, loop.quit)
+        loop.run()
+    btctl("discoverable", "off")
+    try:
+        mgr.UnregisterAgent(AGENT)
+    except dbus.DBusException:
+        pass
+    print("paired and trusted" if result["ok"] else "timed out: phone did not pair", flush=True)
+    sys.exit(0 if result["ok"] else 1)
+
+
+main()

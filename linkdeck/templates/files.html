@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Files · LinkDeck{% endblock %}
+{% block main %}
+<h1>Files</h1>
+<p class="crumbs">
+  <a href="{{ url_for('files.index') }}">Shared</a>
+  {% for name, path in crumbs %} / <a href="{{ url_for('files.index', rel=path) }}">{{ name }}</a>{% endfor %}
+</p>
+<section class="panel">
+  <form method="get" class="row">
+    <input name="q" type="search" placeholder="Search file names in this folder…" value="{{ q }}">
+    <button>Search</button>
+    {% if q %}<a class="btn" href="{{ request.path }}">Clear</a>{% endif %}
+  </form>
+  <form id="upload" class="row" enctype="multipart/form-data">
+    <input type="hidden" name="rel" value="{{ rel }}">
+    <input type="file" name="file" multiple required>
+    <button class="primary">Upload here</button>
+  </form>
+  <pre id="out" class="out" hidden></pre>
+</section>
+<table class="files">
+  <tbody>
+  {% for e in items %}
+    <tr>
+      <td class="name">
+        {% if e.dir %}<a href="{{ url_for('files.index', rel=e.rel) }}">📂 {{ e.name }}</a>
+        {% else %}<a href="{{ url_for('files.get', rel=e.rel, view=1) }}">{{ e.rel if q else e.name }}</a>{% endif %}
+      </td>
+      <td class="dim num">{% if not e.dir %}{{ e.size|human }}{% endif %}</td>
+      <td class="acts">
+        {% if not e.dir %}
+        <a class="btn" href="{{ url_for('files.get', rel=e.rel) }}" title="Download">⬇</a>
+        {% if can_send %}<button data-post="{{ url_for('files.send', rel=e.rel) }}" data-out="out" title="Send to phone">📱</button>{% endif %}
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td class="dim">{{ 'No matching files.' if q else 'This folder is empty.' }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if truncated %}<p class="warn small">Showing the first {{ items|length }} matches. Narrow the search to see the rest.</p>{% endif %}
+{% endblock %}
+{% block script %}
+<script>
+document.getElementById('upload').onsubmit = async e => {
+  e.preventDefault();
+  const out = document.getElementById('out'), btn = e.target.querySelector('button');
+  out.hidden = false; out.textContent = 'Uploading…'; btn.disabled = true;
+  try {
+    const r = await fetch({{ url_for('files.upload')|tojson }}, {method: 'POST', body: new FormData(e.target), headers: {Accept: 'application/json'}});
+    const j = await r.json();
+    out.textContent = j.output;
+    if (j.saved && j.saved.length) setTimeout(() => location.reload(), 700);
+  } catch (err) { out.textContent = 'Upload failed: ' + err.message; }
+  btn.disabled = false;
+};
+</script>
+{% endblock %}

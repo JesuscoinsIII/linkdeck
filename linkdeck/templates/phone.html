@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Phone · LinkDeck{% endblock %}
+{% block main %}
+<h1>{{ cfg.phone_name }}</h1>
+<pre id="out" class="out sticky" hidden></pre>
+<section class="panel">
+  <h2>Quick actions (KDE Connect)</h2>
+  <div class="row wrap">
+    <button data-post="{{ url_for('phone.ring') }}" data-out="out">🔔 Ring the phone</button>
+    <button data-post="{{ url_for('phone.clipboard') }}" data-out="out">📋 Send computer clipboard</button>
+  </div>
+  <div class="row">
+    <input id="text" placeholder="Message or link for the phone…">
+  </div>
+  <div class="row wrap">
+    <button data-post="{{ url_for('phone.message') }}" data-text="text" data-out="out">Send as notification</button>
+    <button data-post="{{ url_for('phone.share') }}" data-text="text" data-out="out">Open link on phone</button>
+  </div>
+</section>
+{% for title, actions in groups %}
+<section class="panel">
+  <h2>{{ title }}</h2>
+  <div class="row wrap">
+    {% for id, script, args, timeout, label in actions %}
+    <button data-post="{{ url_for('phone.run', action=id) }}" data-out="out"
+      {% if id.endswith('off') %}class="quiet"{% endif %}>{{ label }}</button>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+<p class="dim small">Connecting can take up to a minute while the phone's wireless debugging port is found.</p>
+{% endblock %}

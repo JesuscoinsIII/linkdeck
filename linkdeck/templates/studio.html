@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}Studio · LinkDeck{% endblock %}
+{% block main %}
+<h1>Studio</h1>
+<section class="panel">
+  <h2>Capture with this device</h2>
+  <div class="row wrap">
+    <select id="mode">
+      <option value="photo">Photo</option>
+      <option value="video">Video + audio</option>
+      <option value="audio">Audio only</option>
+    </select>
+    <select id="camera"><option value="">Default camera</option></select>
+    <select id="microphone"><option value="">Default microphone</option></select>
+  </div>
+  <div class="row wrap">
+    <button class="go" id="on">Turn on</button>
+    <button class="quiet" id="off">Turn off</button>
+    <button class="primary" id="photo" hidden>📷 Capture photo</button>
+    <button class="rec" id="record" hidden>🔴 Start recording</button>
+  </div>
+  <video id="preview" class="preview" autoplay playsinline muted hidden></video>
+  <canvas id="canvas" hidden></canvas>
+  <p id="status" class="dim small">Camera and microphone are off. They belong to the device showing this page.</p>
+</section>
+
+<section class="panel">
+  <h2>Library</h2>
+  <div class="row wrap">
+    <input id="search" type="search" placeholder="Search names, tags, descriptions…">
+    <select id="sort">
+      <option value="newest">Newest first</option>
+      <option value="oldest">Oldest first</option>
+      <option value="largest">Largest first</option>
+    </select>
+    <select id="tagFilter"><option value="">All tags</option></select>
+    <button id="refresh">↻</button>
+  </div>
+  <p id="libStatus" class="dim small">Loading…</p>
+</section>
+<div id="gallery"></div>
+{% endblock %}
+{% block script %}
+<script>
+const VIEW = {{ url_for('studio.view', kind='KIND', name='NAME')|tojson }};
+const API = {media: {{ url_for('studio.media')|tojson }}, tags: {{ url_for('studio.save_tags')|tojson }}, upload: {{ url_for('studio.upload')|tojson }}};
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const viewUrl = (kind, name) => VIEW.replace('KIND', kind).replace('NAME', encodeURIComponent(name));
+let stream = null, recorder = null, chunks = [], recording = false, media = {};
+
+function setStatus(s) { $('status').textContent = s; }
+
+// ---- library ----
+function updateTagFilter() {
+  const sel = $('tagFilter'), current = sel.value;
+  const tags = [...new Set(Object.values(media).flat().flatMap(f => f.tags || []))].sort((a, b) => a.localeCompare(b));
+  sel.replaceChildren(new Option('All tags', ''));
+  tags.forEach(t => sel.add(new Option(t, t)));
+  if (tags.includes(current)) sel.value = current;
+}
+
+function render() {
+  const gallery = $('gallery'), terms = $('search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const sort = $('sort').value, tag = $('tagFilter').value.toLowerCase();
+  gallery.replaceChildren();
+  let total = 0;
+  for (const kind of ['photo', 'video', 'audio']) {
+    const files = (media[kind] || []).filter(f => {
+      const hay = [f.name, f.description || '', ...(f.tags || [])].join(' ').toLowerCase();
+      return terms.every(t => hay.includes(t)) && (!tag || (f.tags || []).some(t => t.toLowerCase() === tag));
+    });
+    files.sort((a, b) => sort === 'largest' ? b.size - a.size
+      : sort === 'oldest' ? a.modified.localeCompare(b.modified) : b.modified.localeCompare(a.modified));
+    if (!files.length) continue;
+    total += files.length;
+    const grid = el('div', {className: 'media'});
+    for (const f of files) {
+      const url = viewUrl(kind, f.name);
+      let player;
+      if (kind === 'photo') player = el('a', {href: url, target: '_blank', rel: 'noopener'}, el('img', {src: url, alt: f.name, loading: 'lazy'}));
+      else if (kind === 'video') player = el('video', {src: url, controls: true, preload: 'metadata', playsInline: true});
+      else player = el('audio', {src: url, controls: true, preload: 'metadata'});
+      const desc = el('textarea', {value: f.description || '', placeholder: 'Description…', maxLength: 1000});
+      const tags = el('input', {value: (f.tags || []).join(', '), placeholder: 'Tags, separated by commas', maxLength: 300});
+      const save = el('button', {textContent: 'Save'});
+      save.onclick = () => saveMeta(kind, f.name, tags.value, desc.value);
+      grid.append(el('div', {className: 'item'}, player,
+        el('div', {className: 'fname'}, f.name),
+        el('div', {className: 'dim small'}, (f.size / 1048576).toFixed(2) + ' MB · ' + f.modified.replace('T', ' ')),
+        desc, tags,
+        el('div', {className: 'row'}, save, el('a', {className: 'btn', href: url + '?download=1', textContent: '⬇ Download'}))));
+    }
+    gallery.append(el('h2', {textContent: kind[0].toUpperCase() + kind.slice(1) + 's (' + files.length + ')'}), grid);
+  }
+  $('libStatus').textContent = total + ' item' + (total === 1 ? '' : 's') + '.';
+}
+
+async function saveMeta(kind, name, tagText, description) {
+  const tags = tagText.split(',').map(t => t.trim()).filter(Boolean);
+  const j = await linkdeckCall(API.tags, 'POST', {kind, name, tags, description});
+  if (j.ok) { await refresh(); $('libStatus').textContent = 'Saved tags and description for ' + name + '.'; }
+  else $('libStatus').textContent = 'Could not save: ' + (j.output || 'error');
+}
+
+async function refresh() {
+  const j = await linkdeckCall(API.media, 'GET');
+  if (!j.ok) { $('libStatus').textContent = 'Library error: ' + (j.output || ''); return; }
+  media = j.media; updateTagFilter(); render();
+}
+
+// ---- capture ----
+async function startCapture() {
+  stopCapture();
+  if (!navigator.mediaDevices) { setStatus('This browser only allows camera and microphone on https pages (or localhost).'); return; }
+  const kind = $('mode').value, cam = $('camera').value, mic = $('microphone').value;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: kind !== 'photo' ? (mic ? {deviceId: {exact: mic}} : true) : false,
+      video: kind !== 'audio' ? (cam ? {deviceId: {exact: cam}} : {facingMode: {ideal: 'environment'}}) : false,
+    });
+    $('preview').srcObject = stream; $('preview').hidden = kind === 'audio';
+    $('photo').hidden = kind !== 'photo'; $('record').hidden = kind === 'photo';
+    await $('preview').play().catch(() => {});
+    await loadDevices();
+    setStatus('Ready to capture.');
+  } catch (e) { setStatus('Camera/microphone error: ' + e.name + ' — ' + e.message); }
+}
+
+async function loadDevices() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  for (const [id, type, label] of [['camera', 'videoinput', 'Camera '], ['microphone', 'audioinput', 'Microphone ']]) {
+    const sel = $(id), current = sel.value;
+    sel.replaceChildren(new Option('Default ' + id, ''));
+    devices.filter(d => d.kind === type).forEach((d, i) => sel.add(new Option(d.label || label + (i + 1), d.deviceId)));
+    sel.value = current;
+  }
+}
+
+async function uploadBlob(blob, kind, ext) {
+  const form = new FormData(), stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  form.append('kind', kind); form.append('file', blob, 'capture-' + stamp + '.' + ext);
+  setStatus('Uploading…');
+  try {
+    const r = await fetch(API.upload, {method: 'POST', body: form});
+    const j = await r.json();
+    setStatus(j.output || (r.ok ? 'Saved.' : 'Upload failed.'));
+    if (r.ok) refresh();
+  } catch (e) { setStatus('Upload failed: ' + e.message); }
+}
+
+function takePhoto() {
+  const v = $('preview'), c = $('canvas');
+  if (!stream || !v.videoWidth) { setStatus('Camera is not ready.'); return; }
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  c.toBlob(b => { if (b) uploadBlob(b, 'photo', 'jpg'); }, 'image/jpeg', 0.92);
+}
+
+function toggleRecord() {
+  if (recording) { recorder.stop(); recording = false; $('record').textContent = '🔴 Start recording'; return; }
+  if (!stream) return;
+  const kind = $('mode').value;
+  const types = kind === 'audio' ? ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'] : ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+  const mime = types.find(t => MediaRecorder.isTypeSupported(t));
+  try {
+    recorder = new MediaRecorder(stream, mime ? {mimeType: mime} : {});
+    chunks = [];
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => uploadBlob(new Blob(chunks, {type: recorder.mimeType}), kind, recorder.mimeType.includes('mp4') ? 'mp4' : 'webm');
+    recorder.start(); recording = true;
+    $('record').textContent = '⏹ Stop recording'; setStatus('Recording…');
+  } catch (e) { setStatus('Recording error: ' + e.message); }
+}
+
+function stopCapture() {
+  if (recording && recorder) recorder.stop();
+  recording = false;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('preview').srcObject = null; $('preview').hidden = true;
+  $('photo').hidden = true; $('record').hidden = true; $('record').textContent = '🔴 Start recording';
+  setStatus('Camera and microphone are off.');
+}
+
+$('on').onclick = startCapture; $('off').onclick = stopCapture;
+$('photo').onclick = takePhoto; $('record').onclick = toggleRecord; $('refresh').onclick = refresh;
+for (const id of ['mode', 'camera', 'microphone']) $(id).onchange = () => { if (stream) startCapture(); };
+for (const id of ['search']) $(id).oninput = render;
+for (const id of ['sort', 'tagFilter']) $(id).onchange = render;
+refresh();
+</script>
+{% endblock %}

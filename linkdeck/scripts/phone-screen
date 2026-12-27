@@ -1,0 +1,67 @@
+#!/bin/bash
+# phone-screen: see and control the phone from this computer over Tailscale (or the LAN).
+#   phone-screen          screen + control + the phone's sound
+#   phone-screen mic      screen + control + the phone's microphone
+#   phone-screen silent   screen + control only
+#   phone-screen listen   no window: just the phone's microphone, played on this computer
+#   phone-screen device   print the adb address (used by the other scripts)
+# Needs "Wireless debugging" switched on in the phone's Developer options,
+# paired once with this computer (adb pair).
+
+. "$(dirname "$(readlink -f "$0")")/_env.sh"
+need "$PHONE_IP" LINKDECK_PHONE_IP
+PORT_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/linkdeck/phone-adb.port"
+mkdir -p "$(dirname "$PORT_FILE")"
+
+try_connect() {
+    [ -n "$1" ] || return 1
+    timeout 12 adb connect "$PHONE_IP:$1" 2>/dev/null | grep -q '^connected\|already connected' &&
+        adb -s "$PHONE_IP:$1" get-state 2>/dev/null | grep -q device
+}
+
+find_port() {
+    # The phone picks a new port each time wireless debugging is switched on.
+    python3 -I - "$PHONE_IP" <<'EOF'
+import asyncio, sys
+host = sys.argv[1]
+async def probe(p, sem, out):
+    async with sem:
+        try:
+            r, w = await asyncio.wait_for(asyncio.open_connection(host, p), 2.5)
+            out.append(p); w.close()
+        except Exception:
+            pass
+async def main():
+    sem = asyncio.Semaphore(400); out = []
+    await asyncio.gather(*(probe(p, sem, out) for p in range(30000, 50000)))
+    print(" ".join(map(str, sorted(out))))
+asyncio.run(main())
+EOF
+}
+
+port="$(cat "$PORT_FILE" 2>/dev/null)"
+if ! try_connect "$port"; then
+    echo "Looking for the phone's wireless debugging port..."
+    port=""
+    for p in $(find_port); do
+        if try_connect "$p"; then port="$p"; break; fi
+    done
+    if [ -z "$port" ]; then
+        echo "Could not reach the phone. Turn on Developer options > Wireless debugging and check the phone is on the network."
+        exit 1
+    fi
+    echo "$port" > "$PORT_FILE"
+fi
+
+if [ "$1" = device ]; then echo "$PHONE_IP:$port"; exit 0; fi
+
+case "${1:-audio}" in
+    mic)    audio=(--audio-source=mic) ;;
+    listen) audio=(--no-video --no-control --no-window --audio-source=mic --audio-buffer=80) ;;
+    silent) audio=(--no-audio) ;;
+    *)      audio=() ;;
+esac
+
+# Modest size and bitrate: a Tailscale link to the phone is often relayed.
+exec scrcpy -s "$PHONE_IP:$port" --max-size=1280 --video-bit-rate=3M --max-fps=30 \
+    --window-title="$PHONE_NAME" "${audio[@]}"

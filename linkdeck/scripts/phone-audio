@@ -1,0 +1,184 @@
+#!/bin/bash
+# phone-audio: play the phone's sound through this computer over Bluetooth, and more.
+#   phone-audio on        connect the phone and enable its audio profile
+#   phone-audio off       stop receiving phone audio and disconnect
+#   phone-audio status    show connection, profile and whether sound is flowing
+#   phone-audio repair    re-pair when the phone has forgotten this computer
+#   phone-audio talk      two-way: also send the computer mic to the phone (browser page)
+#   phone-audio talk-off  stop sending the computer mic
+#   phone-audio mic | mic-off         phone microphone plays on the computer (wireless debugging)
+#   phone-audio screen | screen-off   phone screen in a window on the computer
+#   phone-audio desktop-show | desktop-on | desktop-off   computer screen on the phone (RDP)
+# Works from a terminal, the LinkDeck page, or as a KDE Connect "run command".
+
+. "$(dirname "$(readlink -f "$0")")/_env.sh"
+SELF="$HERE/phone-audio"
+APP_NAME="Phone audio"; APP_ICON="audio-speakers"
+MAC="$BT_MAC"
+CARD="bluez_card.${MAC//:/_}"
+DEV="/org/bluez/hci0/dev_${MAC//:/_}"
+
+TALK_HOST="$(tailscale ip -4 2>/dev/null | head -1)"; TALK_HOST="${TALK_HOST:-127.0.0.1}"
+TALK_PORT="${LINKDECK_TALK_PORT:-8790}"
+STATE="$XDG_RUNTIME_DIR/linkdeck-talk"
+
+connected()  { bluetoothctl info "$MAC" 2>/dev/null | grep -q 'Connected: yes'; }
+card_ready() { pactl list short cards 2>/dev/null | grep -q "$CARD"; }
+profile()    { pactl list cards 2>/dev/null | awk -v c="$CARD" '$0 ~ c {f=1} f && /Active Profile/ {print $3; exit}'; }
+transport()  {
+    local t
+    t=$(busctl --system tree org.bluez 2>/dev/null | grep -oE "$DEV/(sep[0-9]+/)?fd[0-9]+" | head -1)
+    [ -n "$t" ] && busctl --system get-property org.bluez "$t" org.bluez.MediaTransport1 State 2>/dev/null | cut -d'"' -f2
+}
+volume() { pactl get-sink-volume @DEFAULT_SINK@ | grep -o '[0-9]*%' | head -1; }
+
+case "${1:-on}" in
+on|off|status|repair|talk) need "$MAC" LINKDECK_BT_MAC ;;
+esac
+
+case "${1:-on}" in
+on)
+    bluetoothctl power on >/dev/null 2>&1
+    for _ in 1 2 3; do
+        connected && break
+        timeout 20 bluetoothctl connect "$MAC" >/dev/null 2>&1
+        sleep 2
+    done
+    if ! connected; then
+        say "Phone audio: could not connect. Is Bluetooth on and the phone nearby?"
+        exit 1
+    fi
+    for _ in $(seq 10); do card_ready && break; sleep 1; done
+    if ! card_ready; then
+        say "Phone audio: connected, but the phone offered no audio. Enable media audio for this computer in the phone's Bluetooth settings."
+        exit 1
+    fi
+    pactl set-card-profile "$CARD" audio-gateway
+    chime device-added
+    say "Phone audio on: play something on the phone and it comes out of the computer."
+    ;;
+off)
+    if systemctl --user is-active --quiet linkdeck-talk || [ -s "$STATE.module" ]; then QUIET=1 "$SELF" talk-off >/dev/null; fi
+    card_ready && pactl set-card-profile "$CARD" off
+    bluetoothctl disconnect "$MAC" >/dev/null 2>&1
+    chime device-removed
+    say "Phone audio off."
+    ;;
+status)
+    if connected; then
+        echo "Bluetooth:  connected"
+        echo "Profile:    $(profile)"
+        echo "A2DP link:  $(transport || echo none)   (active = sound is flowing)"
+        echo "Output:     $(pactl get-default-sink) at $(volume)"
+    else
+        echo "Bluetooth:  not connected"
+    fi
+    # Triggered from the phone: send a one-line summary back.
+    if notify_wanted; then
+        if connected; then say "Phone audio: connected, link $(transport || echo none), computer volume $(volume)"
+        else say "Phone audio: not connected"; fi >/dev/null
+    fi
+    ;;
+repair)
+    # The phone has forgotten this computer: open a 5 minute pairing window.
+    say "Pairing window open for 5 minutes. On the phone: Settings > Connected devices > Pair new device > $(hostname) > Pair"
+    if LINKDECK_BT_MAC="$MAC" "$HERE/phone-pair" 300 >/dev/null 2>&1; then exec "$SELF" on; fi
+    say "Phone audio: pairing timed out."
+    exit 1
+    ;;
+talk)
+    # Two-way: phone sound/mic -> computer (Bluetooth) and computer mic -> phone (browser page).
+    QUIET=1 "$SELF" on >/dev/null || { say "Phone talk: Bluetooth audio could not connect."; exit 1; }
+    # Echo cancelling, so the phone's voice coming out of the computer speakers
+    # is not picked up by the computer mic and sent straight back.
+    if ! pactl list short sources | grep -q talk_mic; then
+        pactl get-default-sink > "$STATE.sink"
+        pactl get-default-source > "$STATE.source"
+        pactl load-module module-echo-cancel aec_method=webrtc source_name=talk_mic sink_name=talk_out > "$STATE.module" 2>/dev/null
+        sleep 1
+        if pactl list short sinks | grep -q talk_out; then
+            pactl set-default-sink talk_out
+            for i in $(pactl list sink-inputs | awk '/Sink Input #/{i=substr($3,2)} /bluez_input/{print i}'); do
+                pactl move-sink-input "$i" talk_out 2>/dev/null
+            done
+        fi
+    fi
+    src=talk_mic; pactl list short sources | grep -q talk_mic || src=@DEFAULT_SOURCE@
+    systemctl --user stop linkdeck-talk 2>/dev/null
+    systemd-run --user --quiet --collect --unit=linkdeck-talk \
+        --setenv=TALK_SOURCE="$src" --setenv=TALK_HOST="$TALK_HOST" --setenv=TALK_PORT="$TALK_PORT" \
+        "$HERE/phone-talk-server"
+    sleep 1
+    if ! systemctl --user is-active --quiet linkdeck-talk; then
+        say "Phone talk: could not start the microphone stream (is Tailscale up?)."
+        exit 1
+    fi
+    chime device-added
+    [ -n "$KDE_ID" ] && kdeconnect-cli -d "$KDE_ID" --share "http://$TALK_HOST:$TALK_PORT/" >/dev/null 2>&1
+    # Phone mic -> computer without a mic app (needs wireless debugging on the phone).
+    if QUIET=1 "$SELF" mic >/dev/null 2>&1; then
+        say "Phone talk on: open http://$TALK_HOST:$TALK_PORT/ on the phone and tap 'Tap to listen' to hear the computer mic. The phone's mic is already playing on the computer."
+    else
+        say "Phone talk on: open http://$TALK_HOST:$TALK_PORT/ on the phone and tap 'Tap to listen'. Wireless debugging is off, so the phone's mic is not playing on the computer."
+    fi
+    ;;
+talk-off)
+    systemctl --user stop linkdeck-talk linkdeck-phone-mic 2>/dev/null
+    if [ -s "$STATE.module" ]; then pactl unload-module "$(cat "$STATE.module")" 2>/dev/null; fi
+    if [ -s "$STATE.sink" ]; then pactl set-default-sink "$(cat "$STATE.sink")" 2>/dev/null; fi
+    if [ -s "$STATE.source" ]; then pactl set-default-source "$(cat "$STATE.source")" 2>/dev/null; fi
+    rm -f "$STATE.module" "$STATE.sink" "$STATE.source"
+    chime device-removed
+    say "Phone talk off: the computer mic is no longer being sent. Phone sound still plays on the computer until phone audio is switched off."
+    ;;
+mic|screen)
+    # Over the network via wireless debugging (no Bluetooth, no mic app needed).
+    #   mic:    the phone's microphone plays on this computer
+    #   screen: the phone's screen opens in a window here, with its sound
+    need "$PHONE_IP" LINKDECK_PHONE_IP
+    unit="linkdeck-phone-$1"; mode=listen; [ "$1" = screen ] && mode=audio
+    systemctl --user stop "$unit" 2>/dev/null
+    systemd-run --user --quiet --collect --unit="$unit" "$HERE/phone-screen" "$mode"
+    # finding the phone's debugging port again can take about a minute
+    for _ in $(seq 45); do
+        systemctl --user is-active --quiet "$unit" || break
+        pactl list sink-inputs 2>/dev/null | grep -q 'application.name = "scrcpy"' && break
+        sleep 2
+    done
+    if systemctl --user is-active --quiet "$unit"; then
+        [ -n "$QUIET" ] || chime device-added
+        [ "$1" = mic ] && say "Phone mic on: the computer is now playing what the phone's microphone hears." \
+                       || say "Phone screen on: the phone is showing in a window on the computer."
+    else
+        say "Phone $1: could not reach the phone. Turn on Developer options > Wireless debugging and check the network."
+        exit 1
+    fi
+    ;;
+mic-off|screen-off)
+    systemctl --user stop "linkdeck-phone-${1%-off}" 2>/dev/null
+    chime device-removed
+    say "Phone ${1%-off} off."
+    ;;
+desktop-on)
+    systemctl --user start gnome-remote-desktop && say "Remote desktop on: connect the RDP app to $TALK_HOST." || say "Remote desktop could not start."
+    ;;
+desktop-show)
+    # Start remote desktop and open it in the phone's RDP app.
+    systemctl --user start gnome-remote-desktop || { say "Remote desktop could not start."; exit 1; }
+    sleep 1
+    # With wireless debugging on, open the RDP app straight into the session;
+    # otherwise send the link through KDE Connect, which only gets as far as a prompt.
+    adbdev="$("$HERE/phone-screen" device 2>/dev/null | tail -1)"
+    if [[ "$adbdev" == *:* ]] && timeout 15 adb -s "$adbdev" shell am start -a android.intent.action.VIEW -d "rdp://$TALK_HOST:3389" >/dev/null 2>&1; then
+        say "Computer screen: opening in the RDP app on the phone."
+    else
+        [ -n "$KDE_ID" ] && kdeconnect-cli -d "$KDE_ID" --share "rdp://$TALK_HOST:3389" >/dev/null 2>&1
+        say "Computer screen: remote desktop is on. Open your RDP app and connect to $TALK_HOST."
+    fi
+    ;;
+desktop-off)
+    systemctl --user stop gnome-remote-desktop; say "Remote desktop off."
+    ;;
+*)
+    echo "usage: phone-audio [on|off|status|repair|talk|talk-off|mic|mic-off|screen|screen-off|desktop-show|desktop-on|desktop-off]"; exit 2 ;;
+esac

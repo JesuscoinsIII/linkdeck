@@ -1,0 +1,135 @@
+#!/bin/bash
+# cam: take photos and record video from every camera on the computer and phone.
+#   cam photo  laptop|phone-back|phone-front
+#   cam record laptop|phone-back|phone-front|laptop-screen|phone-screen   (start)
+#   cam stop                                                             (stop all recordings)
+#   cam status
+# Photos go to <shared>/Photos, videos to <shared>/Videos.
+# Phone cameras need Wireless debugging on (they use the same link as phone-screen).
+# Works from a terminal, the LinkDeck page, or as a KDE Connect "run command".
+
+. "$(dirname "$(readlink -f "$0")")/_env.sh"
+SELF="$HERE/cam"
+APP_NAME="Camera"; APP_ICON="camera-photo"
+PHOTOS="$SHARED/Photos"; VIDEOS="$SHARED/Videos"
+WEBCAM="${LINKDECK_WEBCAM:-/dev/video0}"
+WEBCAM_MIC="${LINKDECK_WEBCAM_MIC:-default}"
+MAX=1800                       # safety limit: recordings stop themselves after 30 minutes
+UNITS="rec-laptop rec-phone-back rec-phone-front rec-laptop-screen rec-phone-screen"
+
+mkdir -p "$PHOTOS" "$VIDEOS"
+stamp() { date +%Y%m%d-%H%M%S; }
+send_to_phone() { notify_wanted && [ -n "$KDE_ID" ] && kdeconnect-cli -d "$KDE_ID" --share "$1" >/dev/null 2>&1; }
+
+phone() {   # prints the phone's adb address, or fails with a message
+    local dev
+    dev="$("$HERE/phone-screen" device 2>/dev/null | tail -1)"
+    case "$dev" in
+        *:*) echo "$dev" ;;
+        *)   say "Camera: could not reach the phone. Turn on Developer options > Wireless debugging and check Tailscale." >&2; return 1 ;;
+    esac
+}
+# Camera ids and sizes are the phone's; list yours with: scrcpy --list-cameras --list-camera-sizes
+cam_id()   { [ "$1" = phone-front ] && echo "${LINKDECK_CAM_FRONT_ID:-1}" || echo "${LINKDECK_CAM_BACK_ID:-0}"; }
+cam_size() { [ "$1" = phone-front ] && echo "${LINKDECK_CAM_FRONT_SIZE:-3264x2448}" || echo "${LINKDECK_CAM_BACK_SIZE:-4032x3024}"; }
+
+case "$1" in
+photo)
+    out="$PHOTOS/$2-$(stamp).jpg"
+    case "$2" in
+    laptop)
+        # skip the first second so auto-exposure has settled
+        ffmpeg -hide_banner -loglevel error -y -f v4l2 -input_format mjpeg -video_size 640x480 \
+            -i "$WEBCAM" -ss 1 -frames:v 1 -update 1 -q:v 2 "$out"
+        ;;
+    phone-back|phone-front)
+        dev="$(phone)" || exit 1
+        tmp="$(mktemp --suffix=.mp4)"
+        timeout 60 scrcpy -s "$dev" --no-window --no-playback --no-audio --video-source=camera \
+            --camera-id="$(cam_id "$2")" --camera-size="$(cam_size "$2")" --video-bit-rate=24M \
+            --time-limit=3 --record="$tmp" >/dev/null 2>&1
+        # last frame: focus and exposure have had the longest to settle
+        ffmpeg -hide_banner -loglevel error -y -sseof -0.3 -i "$tmp" -update 1 -q:v 2 "$out" 2>/dev/null
+        rm -f "$tmp"
+        ;;
+    *) echo "usage: cam photo laptop|phone-back|phone-front"; exit 2 ;;
+    esac
+    if [ -s "$out" ]; then
+        chime camera-shutter
+        send_to_phone "$out"
+        say "Photo saved: ${out/#$HOME/\~}"
+    else
+        rm -f "$out"; say "Photo from $2 failed."; exit 1
+    fi
+    ;;
+record)
+    unit="rec-$2"; out="$VIDEOS/$2-$(stamp).mp4"
+    if systemctl --user is-active --quiet "$unit"; then say "Already recording $2. Use stop to finish."; exit 0; fi
+    case "$2" in
+    laptop)
+        systemd-run --user --quiet --collect --unit="$unit" -p KillSignal=SIGINT -p TimeoutStopSec=20 \
+            ffmpeg -hide_banner -loglevel error -y -f v4l2 -input_format mjpeg -video_size 640x480 -framerate 30 -i "$WEBCAM" \
+            -f pulse -i "$WEBCAM_MIC" -t "$MAX" -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac \
+            -movflags +frag_keyframe+empty_moov "$out"
+        ;;
+    phone-back|phone-front)
+        dev="$(phone)" || exit 1
+        systemd-run --user --quiet --collect --unit="$unit" -p KillSignal=SIGINT -p TimeoutStopSec=20 \
+            scrcpy -s "$dev" --no-window --no-playback --video-source=camera --camera-id="$(cam_id "$2")" \
+            --camera-size=1920x1080 --video-bit-rate=8M --audio-source=mic --time-limit="$MAX" --record="$out"
+        ;;
+    phone-screen)
+        dev="$(phone)" || exit 1
+        systemd-run --user --quiet --collect --unit="$unit" -p KillSignal=SIGINT -p TimeoutStopSec=20 \
+            scrcpy -s "$dev" --no-window --no-playback --max-size=1920 --video-bit-rate=6M \
+            --time-limit="$MAX" --record="$out"
+        ;;
+    laptop-screen)
+        systemd-run --user --quiet --collect --unit="$unit" -p KillSignal=SIGINT -p TimeoutStopSec=30 \
+            "$SELF" _screencast "${out%.mp4}"
+        ;;
+    *) echo "usage: cam record laptop|phone-back|phone-front|laptop-screen|phone-screen"; exit 2 ;;
+    esac
+    sleep 3
+    if systemctl --user is-active --quiet "$unit"; then
+        chime device-added
+        say "Recording $2. Use stop to finish (stops by itself after 30 min)."
+    else
+        say "Recording $2 could not start."; exit 1
+    fi
+    ;;
+_screencast)
+    # GNOME's recorder stops as soon as the caller goes away, so stay connected until stopped.
+    exec python3 -I -c '
+import dbus, signal, sys, time
+o = dbus.Interface(dbus.SessionBus().get_object("org.gnome.Shell.Screencast", "/org/gnome/Shell/Screencast"), "org.gnome.Shell.Screencast")
+ok, path = o.Screencast(sys.argv[1], {}, timeout=20)
+if not ok: sys.exit(1)
+stop = []
+for s in (signal.SIGINT, signal.SIGTERM): signal.signal(s, lambda *a: stop.append(1))
+end = time.time() + int(sys.argv[2])
+while not stop and time.time() < end: time.sleep(0.3)
+o.StopScreencast(timeout=30)
+' "$2" "$MAX"
+    ;;
+stop)
+    stopped=""
+    for u in $UNITS; do
+        if systemctl --user is-active --quiet "$u"; then systemctl --user stop "$u"; stopped="$stopped ${u#rec-}"; fi
+    done
+    if [ -n "$stopped" ]; then
+        chime device-removed
+        newest="$(ls -t "$VIDEOS"/*.mp4 2>/dev/null | head -1)"
+        say "Stopped recording:$stopped. Saved in ${VIDEOS/#$HOME/\~} (latest: $(basename "$newest"), $(du -h "$newest" | cut -f1))."
+    else
+        say "Nothing was recording."
+    fi
+    ;;
+status)
+    active=""
+    for u in $UNITS; do systemctl --user is-active --quiet "$u" && active="$active ${u#rec-}"; done
+    say "Recording now:${active:- nothing}"
+    ;;
+*)
+    echo "usage: cam photo <camera> | cam record <camera|screen> | cam stop | cam status"; exit 2 ;;
+esac

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}System · LinkDeck{% endblock %}
+{% block main %}
+<h1>System</h1>
+<section class="panel">
+  <h2 id="host">This computer</h2>
+  <dl class="facts" id="overview"><dt>Loading…</dt><dd></dd></dl>
+</section>
+<section class="panel">
+  <h2>Links to the phone</h2>
+  <ul class="checks" id="phone"></ul>
+</section>
+<section class="panel">
+  <h2>Services</h2>
+  <ul class="checks" id="services"></ul>
+</section>
+<section class="panel">
+  <h2>Reports</h2>
+  <div class="row wrap">
+    {% for id, r in reports.items() %}
+    <button data-get="{{ url_for('system.report', name=id) }}" data-out="report">{{ r[1] }}</button>
+    {% endfor %}
+  </div>
+  <pre id="report" class="out" hidden></pre>
+</section>
+<p><button id="refresh">Refresh</button></p>
+{% endblock %}
+{% block script %}
+<script>
+const gb = n => (n / 1073741824).toFixed(1) + ' GB';
+function check(ul, ok, name, detail) {
+  const li = document.createElement('li');
+  li.className = ok === true ? 'ok' : ok === false ? 'bad' : 'unknown';
+  const b = document.createElement('strong'); b.textContent = name;
+  const s = document.createElement('span'); s.textContent = detail;
+  li.append(b, s); ul.append(li);
+}
+async function load() {
+  const r = await fetch({{ url_for('system.status')|tojson }});
+  if (!r.ok) return;
+  const j = await r.json(), o = j.overview;
+  document.getElementById('host').textContent = o.host;
+  const dl = document.getElementById('overview'); dl.replaceChildren();
+  for (const [k, v] of [['Up', o.uptime], ['Load', o.load],
+      ['Memory', gb(o.memory_used) + ' of ' + gb(o.memory_total)],
+      ['Disk /', gb(o.disk_used) + ' of ' + gb(o.disk_total)]]) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = k; dd.textContent = v; dl.append(dt, dd);
+  }
+  const p = document.getElementById('phone'); p.replaceChildren();
+  j.phone.forEach(x => check(p, x.ok, x.name, x.detail));
+  const s = document.getElementById('services'); s.replaceChildren();
+  j.services.forEach(x => check(s, x.state === 'active' ? true : x.state === 'inactive' ? null : false, x.name, x.state));
+}
+document.getElementById('refresh').onclick = load;
+load();
+</script>
+{% endblock %}

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linkdeck"
+version = "0.1.0"
+description = "One web page for the tools that tie a Linux desktop to an Android phone."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["flask>=3.0"]
+
+[project.optional-dependencies]
+voice = ["faster-whisper", "numpy"]
+
+[project.scripts]
+linkdeck = "linkdeck.__main__:main"
+
+[tool.setuptools]
+packages = ["linkdeck", "linkdeck.tools"]
+
+[tool.setuptools.package-data]
+linkdeck = ["templates/*", "static/*", "scripts/*"]

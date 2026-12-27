@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14161a">
+<title>Sign in · LinkDeck</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<main class="narrow">
+  <h1>LinkDeck</h1>
+  <form method="post" class="panel stack">
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+    <input type="hidden" name="next" value="{{ next }}">
+    {% if error %}<p class="bad">{{ error }}</p>{% endif %}
+    <button class="primary">Sign in</button>
+    <p class="dim small">On the computer, run <code>python -m linkdeck password</code> to see it.</p>
+  </form>
+</main>
+</body>
+</html>

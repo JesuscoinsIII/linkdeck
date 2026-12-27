@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ cfg.phone_name }} ↔ this computer</h1>
+<div class="grid">
+{% for t in tools %}
+  <a class="card" href="{{ url_for(t.id + '.index') }}">
+    <span class="big">{{ t.icon }}</span>
+    <strong>{{ t.title }}</strong>
+    <span class="dim">{{ t.summary }}</span>
+    {% if t.missing() %}<span class="bad small">Needs: {{ t.missing()|join(', ') }}</span>
+    {% elif t.missing_optional() %}<span class="warn small">Some features need: {{ t.missing_optional()|join(', ') }}</span>{% endif %}
+  </a>
+{% endfor %}
+</div>
+{% if not cfg.kde_id or not cfg.phone_ip or not cfg.bt_mac %}
+<p class="panel warn small">Phone details are not all set, so some buttons will not work yet.
+Fill in <code>~/.config/linkdeck/linkdeck.env</code> (see <code>linkdeck.env.example</code>) and restart.</p>
+{% endif %}
+{% endblock %}

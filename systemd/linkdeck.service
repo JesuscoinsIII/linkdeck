@@ -1,0 +1,16 @@
+# User service. Install:
+#   cp systemd/linkdeck.service ~/.config/systemd/user/
+#   edit WorkingDirectory below to where you cloned the repo
+#   systemctl --user daemon-reload && systemctl --user enable --now linkdeck
+[Unit]
+Description=LinkDeck (desktop <-> phone tools)
+
+[Service]
+WorkingDirectory=%h/Projects/linkdeck
+ExecStart=/usr/bin/python3 -m linkdeck
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
