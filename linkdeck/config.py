@@ -24,6 +24,7 @@ DEFAULTS = {
     "LINKDECK_CLAUDE_MODE": "default",      # claude --permission-mode
     "LINKDECK_VOICE_PYTHON": "",            # python that has faster-whisper, if not this one
     "LINKDECK_VOICE_MODEL": "base.en",
+    "LINKDECK_OBSERVATORY_URL": "http://127.0.0.1:8765",   # Observatory for Syncthing, on this machine
 }
 
 

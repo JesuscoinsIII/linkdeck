@@ -11,7 +11,7 @@ Ideas, roughly in order. Open an issue to claim one or suggest another.
 
 ## Later
 - Battery / connectivity of the phone, with history.
-- Syncthing tool: folder state, conflicts, pause/resume.
+- Syncthing: conflicts list, pause/resume (the read-only view is done, via Observatory).
 - Files: rename, move and delete with confirmation and a trash folder; zip download of folders.
 - Camera: live preview of phone cameras in the page; choose resolution.
 - Several phones.

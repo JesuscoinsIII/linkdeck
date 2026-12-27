@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Syncthing · LinkDeck{% endblock %}
+{% block main %}
+<h1>Syncthing</h1>
+{% if error %}
+<section class="panel">
+  <p class="warn">{{ error }}</p>
+  <p class="dim small">This tool shows <a href="https://github.com/dergigi/syncthing-observatory" rel="noopener">Observatory for Syncthing</a>,
+  a separate read-only dashboard. Install it on this computer and start it with
+  <code>syncthing-observatory --no-browser</code> (it listens on <code>{{ cfg.observatory_url }}</code>), then reload.</p>
+</section>
+{% else %}
+<section class="panel">
+  <p>See which devices have a current copy of each folder, what is syncing or stuck, and disk use.</p>
+  <div class="row wrap">
+    <a class="btn" style="background:var(--accent);font-weight:600" href="{{ url_for('syncthing.view') }}">Open Observatory</a>
+    <button data-get="{{ url_for('syncthing.status') }}" data-out="out">Status</button>
+  </div>
+  <pre id="out" class="out" hidden></pre>
+  <p class="dim small">Read-only: nothing in Syncthing can be changed from here. Use the browser's back button to return to LinkDeck.
+  Dashboard by <a href="https://github.com/dergigi/syncthing-observatory" rel="noopener">dergigi/syncthing-observatory</a> (MIT).</p>
+</section>
+{% endif %}
+{% endblock %}

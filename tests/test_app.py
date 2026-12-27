@@ -145,6 +145,20 @@ class Studio(Base):
         self.assertEqual(self.c.get("/studio/view/photo/..%2f..%2fsecret.txt").status_code, 404)
 
 
+class Syncthing(Base):
+    def test_only_known_paths_and_only_this_machine(self):
+        self.assertEqual(self.c.get("/syncthing/view/api/device-type").status_code, 404)
+        self.assertEqual(self.c.get("/syncthing/view/../../etc/passwd").status_code, 404)
+        self.assertEqual(self.c.post("/syncthing/view/api/snapshot").status_code, 405)
+        self.app.config["LINKDECK"]["observatory_url"] = "http://example.com"
+        self.assertEqual(self.c.get("/syncthing/view/").status_code, 502)
+
+    def test_says_when_observatory_is_not_running(self):
+        self.app.config["LINKDECK"]["observatory_url"] = "http://127.0.0.1:9"
+        self.assertIn(b"not running", self.c.get("/syncthing/").data)
+        self.assertEqual(self.c.get("/syncthing/view/api/snapshot").status_code, 502)
+
+
 class Settings(unittest.TestCase):
     def test_parse_env(self):
         got = config.parse_env('# note\nLINKDECK_PORT=9000\nexport LINKDECK_PHONE_NAME="My Phone"\nLINKDECK_KDE_ID=abc # id\n')

@@ -16,6 +16,7 @@ Ubuntu + GrapheneOS, so that is the best-tested pair.
 |---|---|---|
 | 🖥️ **System** | Health of the PC: load, memory, disk, services, whether the phone is reachable over KDE Connect / Tailscale / Bluetooth, recent errors | `systemctl`, `tailscale`, `kdeconnect-cli`, `bluetoothctl` |
 | 📁 **Files** | Browse, search, upload to and download from a shared folder; push a file to the phone | `kdeconnect-cli` |
+| 🔄 **Syncthing** | Which devices have a copy of each synced folder, what is stuck, disk use: shows [Observatory for Syncthing](https://github.com/dergigi/syncthing-observatory) behind LinkDeck's sign-in, read-only | `syncthing-observatory` (installed separately) |
 | 🎬 **Studio** | Take photos / record video and audio with the camera of whatever device has the page open; tagged, searchable media library | browser only |
 | 📷 **Camera** | Photos and recordings from the PC webcam, the phone's front and back cameras, the PC screen and the phone screen | `ffmpeg`, `scrcpy`, `adb` |
 | 📱 **Phone** | Phone sound through the PC speakers, two-way talk, phone mic on the PC, mirror the phone screen, PC screen on the phone (RDP), ring the phone, send it text, links and the clipboard | `bluetoothctl`, `pactl`, `scrcpy`, `adb`, `kdeconnect-cli` |
