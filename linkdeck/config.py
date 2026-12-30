@@ -26,6 +26,7 @@ DEFAULTS = {
     "LINKDECK_VOICE_MODEL": "base.en",
     "LINKDECK_OBSERVATORY_URL": "http://127.0.0.1:8765",   # Observatory for Syncthing, on this machine
     "LINKDECK_MESH_NICKNAME": "",           # name shown to others on the Bluetooth mesh; empty = anonXXXX
+    "LINKDECK_DNANALYZER_DIR": "",          # copy of DNAnalyzer for the DNA tool; empty = ~/.local/share/linkdeck/dnanalyzer
 }
 
 
@@ -78,7 +79,7 @@ def load():
         values.update({k: v for k, v in parse_env(f.read_text()).items() if k in DEFAULTS})
     values.update({k: v for k, v in os.environ.items() if k in DEFAULTS})
     cfg = Config({k.removeprefix("LINKDECK_").lower(): v for k, v in values.items()})
-    for key in ("shared", "claude_dir", "voice_python"):
+    for key in ("shared", "claude_dir", "voice_python", "dnanalyzer_dir"):
         if cfg[key]:
             cfg[key] = os.path.expanduser(cfg[key])
     cfg["port"] = int(cfg["port"])

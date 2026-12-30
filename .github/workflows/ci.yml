@@ -15,4 +15,4 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[mesh]"
       - run: python -m unittest discover -s tests -v
-      - run: bash -n linkdeck/scripts/cam linkdeck/scripts/phone-audio linkdeck/scripts/phone-screen linkdeck/scripts/_env.sh
+      - run: bash -n linkdeck/scripts/cam linkdeck/scripts/phone-audio linkdeck/scripts/phone-screen linkdeck/scripts/_env.sh linkdeck/scripts/dna-install

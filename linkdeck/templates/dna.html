@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}DNA · LinkDeck{% endblock %}
+{% block main %}
+<h1>DNA</h1>
+{% if not installed %}
+<section class="panel">
+  <p class="warn">DNAnalyzer is not installed on this computer yet.</p>
+  <p class="dim small">This tool shows the web pages of <a href="https://github.com/VerisimilitudeX/DNAnalyzer" rel="noopener">DNAnalyzer</a>,
+  a separate open-source project. Fetch a copy (about 70 MB, needs <code>git</code> and <code>curl</code>) by running this on the computer, then reload:</p>
+  <pre class="out">python3 -m linkdeck dna-install</pre>
+  <p class="dim small">It goes in <code>{{ home }}</code>. Set <code>LINKDECK_DNANALYZER_DIR</code> to use another folder.</p>
+</section>
+{% else %}
+<section class="panel">
+  <p>Pick a file and read it here. The work is done by the page on this device: the file is not uploaded anywhere, not even to the computer.</p>
+  {% for rel, title, what in pages %}
+  <div class="row wrap" style="margin:10px 0">
+    <a class="btn" style="background:var(--accent);font-weight:600" href="{{ url_for('dna.view', rel=rel) }}">{{ title }}</a>
+    <span class="dim small" style="flex:1;min-width:200px">{{ what }}</span>
+  </div>
+  {% endfor %}
+  <div class="row wrap">
+    <button data-get="{{ url_for('dna.status') }}" data-out="out">Status</button>
+  </div>
+  <pre id="out" class="out" hidden></pre>
+  {% if not charts %}<p class="warn small">Charts in Sequence tools are off: run <code>python3 -m linkdeck dna-install</code> on the computer to add them.</p>{% endif %}
+  <p class="dim small">For learning only, not medical advice: ancestry, trait and risk figures from a consumer DNA file are rough estimates.
+  Icons and fonts that the pages would fetch from other sites are left out on purpose, so some buttons show text only.
+  Use the browser's back button to return to LinkDeck. Update with <code>python3 -m linkdeck dna-install</code>.
+  Pages by <a href="https://github.com/VerisimilitudeX/DNAnalyzer" rel="noopener">VerisimilitudeX/DNAnalyzer</a> (MIT).</p>
+</section>
+{% endif %}
+{% endblock %}

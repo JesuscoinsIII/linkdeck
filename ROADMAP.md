@@ -17,6 +17,8 @@ Ideas, roughly in order. Open an issue to claim one or suggest another.
 - Syncthing: conflicts list, pause/resume (the read-only view is done, via Observatory).
 - Files: rename, move and delete with confirmation and a trash folder; zip download of folders.
 - Camera: live preview of phone cameras in the page; choose resolution.
+- DNA: open a file straight from the shared folder; icons and fonts kept locally like Chart.js; the DNAnalyzer
+  Java server for the command-line profiles (the in-browser pages are done).
 - Several phones.
 - Other desktops: KDE Plasma screen recording, X11.
 - Packaging: `pipx install`, a .deb.

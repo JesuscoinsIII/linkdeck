@@ -1,0 +1,49 @@
+#!/bin/bash
+# dna-install: fetch or update the DNAnalyzer web pages that LinkDeck's DNA tool shows.
+#
+#   dna-install            fetch, or update an existing copy
+#
+# Gets only the web/ folder of https://github.com/VerisimilitudeX/DNAnalyzer (MIT), about 70 MB,
+# plus Chart.js 3.7.1 (MIT), which the pages would otherwise load from another site on every visit.
+# Goes in LINKDECK_DNANALYZER_DIR, or ~/.local/share/linkdeck/dnanalyzer when that is not set.
+. "$(dirname "$(readlink -f "$0")")/_env.sh"
+set -euo pipefail
+
+REPO=https://github.com/VerisimilitudeX/DNAnalyzer.git
+CHART_URL=https://cdn.jsdelivr.net/npm/chart.js@3.7.1/dist/chart.min.js
+CHART_SHA256=12b674f4a9199f38e9a9c6a77b8482cb21ec2805ccbc80fdff1c1b97f02ad697
+
+DIR="${LINKDECK_DNANALYZER_DIR:-}"
+[ -n "$DIR" ] || DIR="${XDG_DATA_HOME:-$HOME/.local/share}/linkdeck/dnanalyzer"
+DIR="${DIR/#\~/$HOME}"
+
+for prog in git curl sha256sum; do
+    command -v "$prog" >/dev/null || { echo "$prog is not installed."; exit 127; }
+done
+
+if [ -d "$DIR/.git" ]; then
+    echo "Updating $DIR ..."
+    git -C "$DIR" pull --ff-only --quiet
+elif [ -e "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
+    echo "$DIR exists and is not a DNAnalyzer copy. Move it away or set LINKDECK_DNANALYZER_DIR."
+    exit 1
+else
+    echo "Fetching DNAnalyzer's web pages into $DIR (about 70 MB, can take a few minutes) ..."
+    mkdir -p "$(dirname "$DIR")"
+    git clone --quiet --depth 1 --filter=blob:none --sparse "$REPO" "$DIR"
+    git -C "$DIR" sparse-checkout set web
+fi
+
+mkdir -p "$DIR/vendor"
+chart="$DIR/vendor/chart.min.js"
+if [ ! -f "$chart" ] || ! echo "$CHART_SHA256  $chart" | sha256sum --check --status; then
+    curl -fsSL --max-time 120 -o "$chart.part" "$CHART_URL"
+    if echo "$CHART_SHA256  $chart.part" | sha256sum --check --status; then
+        mv "$chart.part" "$chart"
+    else
+        rm -f "$chart.part"
+        echo "Chart.js did not match its checksum, so it was not kept. Charts stay off; the rest works."
+    fi
+fi
+
+echo "DNAnalyzer $(git -C "$DIR" log -1 --format='%h from %cs') is in $DIR. Open the DNA tool in LinkDeck."
