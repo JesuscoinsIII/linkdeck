@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sound to Phone
+Comment=Play this computer's sound on the phone (click again to switch back)
+Exec=@LINKDECK@/linkdeck/scripts/pc-audio toggle
+Icon=audio-speakers
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=audio;phone;speaker;stream;

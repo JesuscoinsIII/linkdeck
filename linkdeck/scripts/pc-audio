@@ -1,0 +1,75 @@
+#!/bin/bash
+# pc-audio: play this computer's sound on the phone instead of the computer's speakers.
+#   pc-audio on       send everything the computer plays to the phone (opens a page there)
+#   pc-audio off      sound comes out of the computer again
+#   pc-audio toggle   on if off, off if on (for a desktop button)
+#   pc-audio status
+# The phone plays it in a browser page: tap "Tap to listen" once. The stream listens only on
+# the Tailscale address. Works from a terminal, the LinkDeck page, a desktop launcher, or as a
+# KDE Connect "run command".
+
+. "$(dirname "$(readlink -f "$0")")/_env.sh"
+APP_NAME="Sound to phone"; APP_ICON="audio-speakers"
+UNIT=linkdeck-pcaudio
+SINK=linkdeck_to_phone
+HOST="$(tailscale ip -4 2>/dev/null | head -1)"; HOST="${HOST:-127.0.0.1}"
+PORT="${LINKDECK_PCAUDIO_PORT:-8792}"
+URL="http://$HOST:$PORT/"
+STATE="$XDG_RUNTIME_DIR/linkdeck-pcaudio"
+
+active() { systemctl --user is-active --quiet "$UNIT"; }
+move_streams() {   # move everything now playing to sink $1
+    for i in $(pactl list short sink-inputs | cut -f1); do pactl move-sink-input "$i" "$1" 2>/dev/null; done
+}
+
+case "${1:-toggle}" in
+toggle)
+    if active; then exec "$HERE/pc-audio" off; else exec "$HERE/pc-audio" on; fi
+    ;;
+on)
+    if ! active; then
+        # A silent output that the computer plays into; its "monitor" is what gets sent.
+        if ! pactl list short sinks | grep -q "$SINK"; then
+            pactl get-default-sink > "$STATE.sink"
+            pactl load-module module-null-sink sink_name="$SINK" \
+                sink_properties=device.description=Phone > "$STATE.module" || { say "Sound to phone: could not create the output."; exit 1; }
+            sleep 0.5
+        fi
+        pactl set-default-sink "$SINK"
+        move_streams "$SINK"
+        systemd-run --user --quiet --collect --unit="$UNIT" \
+            --setenv=TALK_SOURCE="$SINK.monitor" --setenv=TALK_HOST="$HOST" --setenv=TALK_PORT="$PORT" \
+            --setenv=TALK_RATE=48000 --setenv=TALK_CHANNELS=2 --setenv=TALK_TITLE="Computer sound" \
+            "$HERE/phone-talk-server"
+        sleep 1
+        if ! active; then
+            "$HERE/pc-audio" _restore
+            say "Sound to phone: could not start the stream (is Tailscale up?)."
+            exit 1
+        fi
+        chime device-added
+    fi
+    [ -n "$KDE_ID" ] && kdeconnect-cli -d "$KDE_ID" --share "$URL" >/dev/null 2>&1
+    say "Sound to phone is on: on the phone, tap 'Tap to listen' on the page that opened ($URL). The computer's speakers are silent until you switch it off."
+    ;;
+off)
+    if ! active && [ ! -s "$STATE.module" ]; then say "Sound to phone was already off."; exit 0; fi
+    systemctl --user stop "$UNIT" 2>/dev/null
+    "$HERE/pc-audio" _restore
+    chime device-removed
+    say "Sound to phone is off: sound comes out of the computer again."
+    ;;
+_restore)
+    back="$(cat "$STATE.sink" 2>/dev/null)"
+    if [ -n "$back" ] && pactl list short sinks | grep -q "$back"; then
+        pactl set-default-sink "$back"; move_streams "$back"
+    fi
+    if [ -s "$STATE.module" ]; then pactl unload-module "$(cat "$STATE.module")" 2>/dev/null; fi
+    rm -f "$STATE.module" "$STATE.sink"
+    ;;
+status)
+    if active; then say "Sound to phone is on ($URL)."; else say "Sound to phone is off."; fi
+    ;;
+*)
+    echo "usage: pc-audio [on|off|toggle|status]"; exit 2 ;;
+esac

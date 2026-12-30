@@ -14,6 +14,11 @@ GROUPS = [
         ("audio-status", "phone-audio", ["status"], 20, "Status"),
         ("audio-repair", "phone-audio", ["repair"], 400, "Re-pair (5 min window)"),
     ]),
+    ("Computer sound on the phone", [
+        ("pc-audio-on", "pc-audio", ["on"], 30, "Sound to phone"),
+        ("pc-audio-off", "pc-audio", ["off"], 30, "Sound back to computer (off)"),
+        ("pc-audio-status", "pc-audio", ["status"], 15, "Status"),
+    ]),
     ("Two-way talk", [
         ("talk", "phone-audio", ["talk"], 200, "Talk on"),
         ("talk-off", "phone-audio", ["talk-off"], 30, "Talk off"),

@@ -1,9 +1,11 @@
 #!/usr/bin/python3 -I
-"""phone-talk-server: send this computer's microphone to the phone's browser.
+"""phone-talk-server: send sound from this computer (its microphone, or what it is playing)
+to the phone's browser.
 
 Serves a small page plus a live raw-audio stream. It listens only on the address
 it is given (the Tailscale one), so nobody on the local (hotel/cafe) network can reach it.
-Started and stopped by `phone-audio talk` / `phone-audio talk-off`.
+Started and stopped by `phone-audio talk` / `talk-off` (microphone) and `pc-audio on` / `off`
+(what the computer is playing). TALK_SOURCE, TALK_RATE, TALK_CHANNELS and TALK_TITLE choose what is sent.
 """
 import os, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,12 +13,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HOST = os.environ.get("TALK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("TALK_PORT", "8790"))
 SOURCE = os.environ.get("TALK_SOURCE", "@DEFAULT_SOURCE@")
-RATE = 24000
-CHUNK = RATE * 2 // 50  # 20 ms of 16-bit mono
+RATE = int(os.environ.get("TALK_RATE", "24000"))
+CHANNELS = int(os.environ.get("TALK_CHANNELS", "1"))
+TITLE = os.environ.get("TALK_TITLE", "Computer microphone")
+CHUNK = RATE * 2 * CHANNELS // 50  # 20 ms of 16-bit audio
 
 PAGE = """<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>Computer mic</title>
+<title>__TITLE__</title>
 <style>
 body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;display:flex;
 flex-direction:column;align-items:center;justify-content:center;min-height:100vh;gap:1.2rem;padding:1rem;text-align:center}
@@ -24,32 +28,34 @@ button{font-size:1.4rem;padding:1.2rem 2rem;border-radius:1rem;border:0;backgrou
 button.on{background:#b71c1c}#s{color:#aaa}#m{width:80%;max-width:320px;height:10px;background:#333;border-radius:5px;overflow:hidden}
 #l{height:100%;width:0;background:#4caf50}
 </style></head><body>
-<h2>Computer microphone</h2>
+<h2>__TITLE__</h2>
 <button id=b>Tap to listen</button>
 <div id=m><div id=l></div></div>
 <div id=s>Stopped</div>
 <script>
-const RATE=__RATE__, b=document.getElementById('b'), s=document.getElementById('s'), l=document.getElementById('l');
+const RATE=__RATE__, CH=__CH__, FRAME=2*CH, b=document.getElementById('b'), s=document.getElementById('s'), l=document.getElementById('l');
 let ctx=null, ctl=null, on=false;
 async function run(){
   while(on){
     try{
       ctl=new AbortController();
       const r=await fetch('/stream',{signal:ctl.signal,cache:'no-store'});
-      const rd=r.body.getReader(); let odd=null, t=0;
+      const rd=r.body.getReader(); let rem=null, t=0;
       s.textContent='Live';
       for(;;){
         const {value,done}=await rd.read(); if(done) break;
         let v=value;
-        if(odd){const j=new Uint8Array(v.length+1); j[0]=odd[0]; j.set(v,1); v=j; odd=null;}
-        if(v.length%2){odd=v.slice(-1); v=v.slice(0,-1);}
+        if(rem){const j=new Uint8Array(rem.length+v.length); j.set(rem); j.set(v,rem.length); v=j; rem=null;}
+        const extra=v.length%FRAME;          // keep whole frames only; carry the rest over
+        if(extra){rem=v.slice(v.length-extra); v=v.slice(0,v.length-extra);}
         if(!v.length) continue;
-        const i16=new Int16Array(v.buffer,v.byteOffset,v.length/2);
+        const i16=new Int16Array(v.buffer.slice(v.byteOffset,v.byteOffset+v.length));
         const now=ctx.currentTime;
         if(t>now+0.5){continue;}            // fell behind: drop to keep delay short
         if(t<now+0.03){t=now+0.12;}         // (re)start with a small safety buffer
-        const buf=ctx.createBuffer(1,i16.length,RATE), ch=buf.getChannelData(0); let pk=0;
-        for(let i=0;i<i16.length;i++){const x=i16[i]/32768; ch[i]=x; const a=x<0?-x:x; if(a>pk)pk=a;}
+        const n=i16.length/CH, buf=ctx.createBuffer(CH,n,RATE); let pk=0;
+        for(let c=0;c<CH;c++){const ch=buf.getChannelData(c);
+          for(let i=0;i<n;i++){const x=i16[i*CH+c]/32768; ch[i]=x; const a=x<0?-x:x; if(a>pk)pk=a;}}
         l.style.width=Math.min(100,pk*140)+'%';
         const src=ctx.createBufferSource(); src.buffer=buf; src.connect(ctx.destination); src.start(t);
         t+=buf.duration;
@@ -63,7 +69,7 @@ b.onclick=async()=>{
     b.textContent='Stop'; b.className='on'; s.textContent='Connecting...'; run();}
   else{on=false; if(ctl)ctl.abort(); b.textContent='Tap to listen'; b.className=''; s.textContent='Stopped'; l.style.width=0;}
 };
-</script></body></html>""".replace("__RATE__", str(RATE)).encode()
+</script></body></html>""".replace("__RATE__", str(RATE)).replace("__CH__", str(CHANNELS)).replace("__TITLE__", TITLE).encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -90,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         rec = subprocess.Popen(
             ["parec", "-d", SOURCE, "--raw", "--format=s16le", "--rate=%d" % RATE,
-             "--channels=1", "--latency-msec=30", "--client-name=phone-talk"],
+             "--channels=%d" % CHANNELS, "--latency-msec=30", "--client-name=phone-talk"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
             while True:
@@ -109,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
-    print("serving mic %s on http://%s:%d/" % (SOURCE, HOST, PORT), flush=True)
+    print("serving %s on http://%s:%d/" % (SOURCE, HOST, PORT), flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
