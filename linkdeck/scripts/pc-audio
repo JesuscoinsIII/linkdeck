@@ -4,7 +4,8 @@
 #   pc-audio off      sound comes out of the computer again
 #   pc-audio toggle   on if off, off if on (for a desktop button)
 #   pc-audio status
-# The phone plays it in a browser page: tap "Tap to listen" once. The stream listens only on
+# The phone plays it in a browser page: tap "Tap to listen" once. While it is on, the phone's
+# Bluetooth audio link to the computer is disconnected, or the sound would loop back here. The stream listens only on
 # the Tailscale address. Works from a terminal, the LinkDeck page, a desktop launcher, or as a
 # KDE Connect "run command".
 
@@ -34,6 +35,11 @@ on)
             pactl load-module module-null-sink sink_name="$SINK" \
                 sink_properties=device.description=Phone > "$STATE.module" || { say "Sound to phone: could not create the output."; exit 1; }
             sleep 0.5
+        fi
+        # If the phone is connected as a Bluetooth audio source, it would send the sound straight
+        # back to the computer instead of playing it. Disconnect it; `off` connects it again.
+        if [ -n "$BT_MAC" ] && bluetoothctl info "$BT_MAC" 2>/dev/null | grep -q 'Connected: yes'; then
+            bluetoothctl disconnect "$BT_MAC" >/dev/null 2>&1 && touch "$STATE.bt"
         fi
         pactl set-default-sink "$SINK"
         move_streams "$SINK"
@@ -66,6 +72,10 @@ _restore)
     fi
     if [ -s "$STATE.module" ]; then pactl unload-module "$(cat "$STATE.module")" 2>/dev/null; fi
     rm -f "$STATE.module" "$STATE.sink"
+    if [ -e "$STATE.bt" ]; then
+        rm -f "$STATE.bt"
+        ( timeout 25 bluetoothctl connect "$BT_MAC" >/dev/null 2>&1 & )
+    fi
     ;;
 status)
     if active; then say "Sound to phone is on ($URL)."; else say "Sound to phone is off."; fi
