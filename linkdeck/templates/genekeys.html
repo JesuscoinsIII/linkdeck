@@ -1,0 +1,294 @@
+{% extends "base.html" %}
+{% block title %}Gene Keys · LinkDeck{% endblock %}
+{% block main %}
+<h1>Gene Keys</h1>
+
+<section class="panel">
+  <div id="people" class="row wrap gk-people"></div>
+  <p id="empty" class="dim" hidden>Add yourself first, then the people you want to compare with.</p>
+  <details class="gk-add" id="addbox">
+    <summary>Add a person</summary>
+    <form id="add" class="stack">
+      <label>Name <input name="name" maxlength="40" required autocomplete="off"></label>
+      <div class="row wrap">
+        <label>Born on <input name="date" type="date" min="1800-01-01" max="2100-12-31" required></label>
+        <label>at <input name="time" type="time"></label>
+      </div>
+      <p class="dim small">Leave the time empty if it is not known: noon is used, and whatever could differ is marked with “?”.</p>
+      <label>Time zone of the birthplace
+        <input name="zone" list="zones" value="{{ zone }}" required autocomplete="off" placeholder="Europe/Paris"></label>
+      <datalist id="zones">{% for z in zones %}<option value="{{ z }}">{% endfor %}</datalist>
+      <label>What they do, know or want to make (optional)
+        <textarea name="notes" maxlength="500" placeholder="carpenter, plays bass, wants to start a market garden"></textarea></label>
+      <label class="row"><input name="me" type="checkbox"> This is me</label>
+      <div class="row"><button class="primary">Add</button></div>
+    </form>
+    <pre id="addout" class="out" hidden></pre>
+  </details>
+</section>
+
+<section class="panel" id="mapbox" hidden>
+  <div class="row">
+    <button id="tab-people" class="primary">People</button>
+    <button id="tab-wheel">Wheel</button>
+    <span class="dim small" id="hint"></span>
+  </div>
+  <svg id="map" viewBox="0 0 400 400" role="img" aria-label="Map of how people's keys meet"></svg>
+  <p id="keyinfo" class="small" hidden></p>
+</section>
+
+<section class="panel" id="pairbox" hidden>
+  <h2 id="pairtitle"></h2>
+  <ul id="links" class="gk-links"></ul>
+  <div id="together"></div>
+  <div class="row wrap">
+    <button id="ask">Ask Claude for ideas</button>
+    <span class="dim small">Sends both first names, their keys and the notes above to Claude. Birth details stay here.</span>
+  </div>
+  <pre id="ideas" class="out" hidden></pre>
+</section>
+
+<section class="panel" id="profbox" hidden>
+  <div class="row">
+    <h2 id="proftitle" style="flex:1;margin:0"></h2>
+    <button id="remove" class="quiet">Remove</button>
+  </div>
+  <p id="profborn" class="dim small"></p>
+  <table class="files gk-prof"><tbody id="prof"></tbody></table>
+  <p id="profnotes" class="small"></p>
+</section>
+
+<p class="dim small">Worked out from where the Sun, Earth, Moon, Venus, Mars and Jupiter stood at birth and about three months
+before it. It is not read from DNA and it is not science: take it as a starting point for a conversation. Birth details are
+kept in one file on this computer. The Gene Keys are by Richard Rudd (<a href="https://genekeys.com" rel="noopener">genekeys.com</a>);
+this calculator is independent of it, and the suggestions are LinkDeck's own wording.</p>
+{% endblock %}
+{% block script %}
+<script>
+const GK = {{ static|tojson }};
+let DATA = {{ data|tojson }};
+const URLS = {map: {{ url_for('genekeys.api_map')|tojson }}, add: {{ url_for('genekeys.add')|tojson }},
+              ideas: {{ url_for('genekeys.ideas')|tojson }}, people: {{ url_for('genekeys.add')|tojson }}};
+const SVG = 'http://www.w3.org/2000/svg';
+const $ = id => document.getElementById(id);
+let selA = null, selB = null, view = 'people';
+
+// Everything on the page is built with these two, so names and notes are always shown as text.
+function el(tag, attrs, text) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function svg(tag, attrs, text) {
+  const e = document.createElementNS(SVG, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const person = id => DATA.people.find(p => p.id === id);
+function pair(a, b) {
+  const p = DATA.pairs.find(p => (p.a === a && p.b === b) || (p.a === b && p.b === a));
+  return p ? Object.assign({}, p, {flipped: p.a !== a}) : null;
+}
+const sphere = id => GK.spheres.find(s => s.id === id);
+const short = name => name.length > 10 ? name.slice(0, 9) + '…' : name;
+
+function pickDefaults() {
+  const ids = DATA.people.map(p => p.id);
+  if (!ids.includes(selA)) selA = (DATA.people.find(p => p.me) || DATA.people[0] || {}).id || null;
+  if (!ids.includes(selB) || selB === selA) {
+    const others = DATA.people.filter(p => p.id !== selA)
+      .sort((x, y) => pair(selA, y.id).score - pair(selA, x.id).score);
+    selB = others.length ? others[0].id : null;
+  }
+}
+
+function render() {
+  pickDefaults();
+  $('empty').hidden = DATA.people.length > 0;
+  $('mapbox').hidden = DATA.people.length === 0;
+  if (!DATA.people.length) $('addbox').open = true;
+  renderPeople(); renderMap(); renderPair(); renderProfile();
+}
+
+function renderPeople() {
+  const box = $('people'); box.replaceChildren();
+  for (const p of DATA.people) {
+    const b = el('button', {class: 'gk-chip' + (p.id === selA ? ' a' : p.id === selB ? ' b' : '')});
+    b.append(el('span', {}, p.name + (p.me ? ' (me)' : '')));
+    if (p.id !== selA && selA) b.append(el('span', {class: 'gk-score'}, String(pair(selA, p.id).score)));
+    b.onclick = () => choose(p.id);
+    box.append(b);
+  }
+}
+
+function choose(id) {
+  if (id === selA) { if (selB) [selA, selB] = [selB, selA]; }
+  else if (id === selB) [selA, selB] = [selB, selA];
+  else selB = id;
+  $('ideas').hidden = true;
+  render();
+}
+
+function renderMap() {
+  const s = $('map'); s.replaceChildren(); $('keyinfo').hidden = true;
+  $('tab-people').className = view === 'people' ? 'primary' : '';
+  $('tab-wheel').className = view === 'wheel' ? 'primary' : '';
+  if (!selA) return;
+  if (view === 'people') drawPeople(s); else drawWheel(s);
+}
+
+// People view: the first person picked in the middle, everybody else around; the thicker the line, the more keys meet.
+function drawPeople(s) {
+  $('hint').textContent = 'Tap a person to compare, tap again to put them in the middle.';
+  const others = DATA.people.filter(p => p.id !== selA), pos = {};
+  pos[selA] = [200, 200];
+  others.forEach((p, i) => {
+    const t = 2 * Math.PI * i / Math.max(others.length, 1) - Math.PI / 2;
+    pos[p.id] = [200 + 150 * Math.cos(t), 200 + 150 * Math.sin(t)];
+  });
+  const line = (pr, cls) => {
+    if (!pr.score) return;
+    const [x1, y1] = pos[pr.a], [x2, y2] = pos[pr.b];
+    const l = svg('line', {x1, y1, x2, y2, class: cls, 'stroke-width': Math.min(1 + pr.score * 0.7, 14)});
+    l.onclick = () => { selA = pr.a; selB = pr.b; $('ideas').hidden = true; render(); };
+    s.append(l);
+  };
+  for (const pr of DATA.pairs) if (pr.a !== selA && pr.b !== selA) line(pr, 'gk-edge far');
+  for (const pr of DATA.pairs) if (pr.a === selA || pr.b === selA)
+    line(pr, 'gk-edge' + ((pr.a === selB || pr.b === selB) ? ' on' : ''));
+  for (const p of DATA.people) {
+    const [x, y] = pos[p.id];
+    const g = svg('g', {class: 'gk-node' + (p.id === selA ? ' a' : p.id === selB ? ' b' : '')});
+    g.append(svg('circle', {cx: x, cy: y, r: p.id === selA ? 34 : 28}));
+    g.append(svg('text', {x, y: y + (p.id === selA ? 4 : -1)}, short(p.name)));
+    if (p.id !== selA) g.append(svg('text', {x, y: y + 13, class: 'n'}, String(pair(selA, p.id).score)));
+    g.onclick = () => choose(p.id);
+    s.append(g);
+  }
+}
+
+// Wheel view: the 64 keys in the order they sit around the zodiac, with the two people's keys marked.
+function drawWheel(s) {
+  const A = person(selA), B = selB ? person(selB) : null, pr = B ? pair(selA, selB) : null;
+  $('hint').textContent = B ? `Blue: ${short(A.name)}. Gold: ${short(B.name)}. Green: both. Dotted: keys straight across. Tap a key.`
+                           : 'Add another person to see where your keys meet.';
+  const at = (i, r) => { const t = 2 * Math.PI * (i + 0.5) / 64 - Math.PI / 2; return [200 + r * Math.cos(t), 200 + r * Math.sin(t)]; };
+  const edge = (i, r) => { const t = 2 * Math.PI * i / 64 - Math.PI / 2; return [200 + r * Math.cos(t), 200 + r * Math.sin(t)]; };
+  const place = {}; GK.wheel.forEach((k, i) => place[k] = i);
+  const keysOf = p => p ? [...new Set(p.spheres.map(x => x.key))] : [];
+  const shared = new Set(pr ? pr.links.filter(l => l.kind === 'shared').map(l => l.key_a) : []);
+  GK.wheel.forEach((k, i) => {
+    const [ax, ay] = edge(i, 196), [bx, by] = edge(i + 1, 196), [cx, cy] = edge(i + 1, 160), [dx, dy] = edge(i, 160);
+    const mine = keysOf(A).includes(k), theirs = keysOf(B).includes(k);
+    const w = svg('path', {d: `M${ax} ${ay}A196 196 0 0 1 ${bx} ${by}L${cx} ${cy}A160 160 0 0 0 ${dx} ${dy}Z`,
+      class: 'gk-key' + (shared.has(k) ? ' both' : mine ? ' a' : theirs ? ' b' : '')});
+    w.onclick = () => keyInfo(k);
+    s.append(w);
+    const [tx, ty] = at(i, 178);
+    s.append(svg('text', {x: tx, y: ty + 3, class: 'gk-num'}, String(k)));
+  });
+  if (pr) for (const l of pr.links) if (l.kind === 'pair') {
+    const ka = pr.flipped ? l.key_b : l.key_a, kb = pr.flipped ? l.key_a : l.key_b;
+    const [x1, y1] = at(place[ka], 158), [x2, y2] = at(place[kb], 158);
+    s.append(svg('line', {x1, y1, x2, y2, class: 'gk-chord'}));
+  }
+  keysOf(A).forEach(k => { const [x, y] = at(place[k], 150); s.append(svg('circle', {cx: x, cy: y, r: 5, class: 'gk-dot a'})); });
+  keysOf(B).forEach(k => { const [x, y] = at(place[k], 138); s.append(svg('circle', {cx: x, cy: y, r: 5, class: 'gk-dot b'})); });
+  s.append(svg('text', {x: 200, y: B ? 192 : 204, class: 'gk-who a'}, short(A.name)));
+  if (B) s.append(svg('text', {x: 200, y: 216, class: 'gk-who b'}, short(B.name)));
+}
+
+function keyInfo(k) {
+  const n = GK.names[k], who = [];
+  for (const id of [selA, selB]) {
+    const p = id && person(id); if (!p) continue;
+    const at = p.spheres.filter(x => x.key === k).map(x => sphere(x.id).title + ' (line ' + x.line + ')');
+    if (at.length) who.push(p.name + ': ' + at.join(', '));
+  }
+  const out = $('keyinfo'); out.hidden = false;
+  out.textContent = `Key ${k}. Shadow: ${n[0]}. Gift: ${n[1]}. Siddhi: ${n[2]}. ` + (who.join('. ') || 'Neither of you has it.');
+}
+
+function renderPair() {
+  const A = selA && person(selA), B = selB && person(selB);
+  $('pairbox').hidden = !(A && B);
+  if (!(A && B)) return;
+  const pr = pair(selA, selB);
+  $('pairtitle').textContent = `${A.name} and ${B.name}: ${pr.links.length ? pr.score + ' points, ' + pr.links.length + (pr.links.length === 1 ? ' link' : ' links') : 'no keys in common'}`;
+  const ul = $('links'); ul.replaceChildren();
+  for (const l of pr.links) ul.append(el('li', {class: l.kind}, l.text));
+  if (!pr.links.length) ul.append(el('li', {class: 'dim'}, 'None of their keys are the same or straight across the wheel. The lists below still show what each brings.'));
+  const box = $('together'); box.replaceChildren();
+  for (const part of pr.together) {
+    box.append(el('h2', {}, part.title));
+    box.append(el('p', {class: 'dim small'}, part.about));
+    const list = el('ul', {class: 'gk-links'});
+    for (const line of part.lines) list.append(el('li', {}, line));
+    box.append(list);
+  }
+}
+
+function renderProfile() {
+  const p = selB ? person(selB) : selA ? person(selA) : null;
+  $('profbox').hidden = !p;
+  if (!p) return;
+  $('proftitle').textContent = p.name + (p.me ? ' (me)' : '');
+  $('profborn').textContent = 'Born ' + p.born;
+  $('profnotes').textContent = p.notes;
+  const body = $('prof'); body.replaceChildren();
+  let group = '';
+  for (const x of p.spheres) {
+    const sp = sphere(x.id);
+    if (sp.group !== group) {
+      group = sp.group;
+      const head = el('tr'); head.append(el('td', {colspan: 3, class: 'dim small'}, GK.groups[group])); body.append(head);
+    }
+    const n = GK.names[x.key], row = el('tr');
+    row.append(el('td', {}, sp.title));
+    row.append(el('td', {class: 'num'}, x.key + '.' + x.line + (x.unsure ? ' ?' : '')));
+    const names = el('td'); names.append(el('strong', {}, n[1]));
+    names.append(el('span', {class: 'dim small'}, '  ' + n[0] + ' → ' + n[2] + (x.unsure === 'key' ? '  (key not certain without the birth time)' : x.unsure ? '  (line not certain)' : '')));
+    row.append(names);
+    body.append(row);
+  }
+  $('remove').onclick = async () => {
+    if (!confirm('Remove ' + p.name + ' and their birth details?')) return;
+    await linkdeckCall(URLS.people + '/' + p.id + '/delete', 'POST');
+    await reload();
+  };
+}
+
+async function reload() {
+  DATA = await linkdeckCall(URLS.map, 'GET');
+  if (!DATA.people) DATA = {people: [], pairs: []};
+  render();
+}
+
+$('tab-people').onclick = () => { view = 'people'; renderMap(); };
+$('tab-wheel').onclick = () => { view = 'wheel'; renderMap(); };
+
+$('add').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, out = $('addout'), v = f.elements;      // f.name would be the form's own name
+  const j = await linkdeckCall(URLS.add, 'POST', {name: v.name.value, date: v.date.value, time: v.time.value,
+    zone: v.zone.value, notes: v.notes.value, me: v.me.checked});
+  out.hidden = false; out.textContent = j.output; out.className = 'out ' + (j.ok ? 'is-ok' : 'is-bad');
+  if (j.ok) {
+    const zone = v.zone.value; f.reset(); v.zone.value = zone;
+    if (DATA.people.length) selB = j.id;
+    await reload();
+  }
+};
+
+$('ask').onclick = async e => {
+  const out = $('ideas'), btn = e.target;
+  out.hidden = false; out.className = 'out'; out.textContent = 'Asking Claude… this takes up to a minute.'; btn.disabled = true;
+  const j = await linkdeckCall(URLS.ideas, 'POST', {a: selA, b: selB});
+  out.textContent = j.output; out.classList.add(j.ok ? 'is-ok' : 'is-bad'); btn.disabled = false;
+};
+
+render();
+</script>
+{% endblock %}

@@ -19,7 +19,7 @@ mesh = ["cryptography"]      # plus PyGObject (python3-gi) from the distribution
 linkdeck = "linkdeck.__main__:main"
 
 [tool.setuptools]
-packages = ["linkdeck", "linkdeck.tools", "linkdeck.mesh"]
+packages = ["linkdeck", "linkdeck.tools", "linkdeck.mesh", "linkdeck.genekeys", "linkdeck.vendor"]
 
 [tool.setuptools.package-data]
 linkdeck = ["templates/*", "static/*", "scripts/*"]

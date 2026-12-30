@@ -26,6 +26,8 @@ linkdeck/
   shell.py        run(cmd) and script(name, *args)
   tools/          one module per tool  <- most contributions go here
   mesh/           the bitchat Bluetooth mesh node behind the Mesh tool (protocol, encryption, BlueZ)
+  genekeys/       the Gene Keys calculator behind that tool (key tables, profile from a birth time, matching)
+  vendor/         other people's code, unchanged (Astronomy Engine, MIT)
   templates/      one page per tool, all extend base.html
   static/         app.css, app.js (shared button behaviour)
   scripts/        bash/python helpers that do the device work; usable on their own

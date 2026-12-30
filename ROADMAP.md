@@ -19,6 +19,8 @@ Ideas, roughly in order. Open an issue to claim one or suggest another.
 - Camera: live preview of phone cameras in the page; choose resolution.
 - DNA: open a file straight from the shared folder; icons and fonts kept locally like Chart.js; the DNAnalyzer
   Java server for the command-line profiles (the in-browser pages are done).
+- Gene Keys: checks against published profiles wanted; edit a person; groups of three or more; a link a
+  friend can open to add their own birth details.
 - Several phones.
 - Other desktops: KDE Plasma screen recording, X11.
 - Packaging: `pipx install`, a .deb.
