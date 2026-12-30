@@ -9,6 +9,9 @@ Ideas, roughly in order. Open an issue to claim one or suggest another.
 - Notifications tool: recent phone notifications, reply from the PC (KDE Connect).
 - Installable as a phone home-screen app (web manifest, icon).
 
+- Mesh: tested so far against bitchat's published test vectors and between LinkDeck nodes; reports from
+  real bitchat phones wanted. Then: read receipts, favourites, sending files, answering history sync requests.
+
 ## Later
 - Battery / connectivity of the phone, with history.
 - Syncthing: conflicts list, pause/resume (the read-only view is done, via Observatory).
@@ -20,5 +23,6 @@ Ideas, roughly in order. Open an issue to claim one or suggest another.
 - Translations.
 
 ## Testing wanted
+- Mesh with bitchat on Android and iPhone; Bluetooth adapters other than Intel.
 - Phones other than Pixel / GrapheneOS, Android versions before 14.
 - Fedora, Arch, Debian; KDE Plasma and other desktops.

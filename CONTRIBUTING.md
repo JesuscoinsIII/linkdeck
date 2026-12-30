@@ -25,6 +25,7 @@ linkdeck/
   registry.py     Tool class and auto-discovery
   shell.py        run(cmd) and script(name, *args)
   tools/          one module per tool  <- most contributions go here
+  mesh/           the bitchat Bluetooth mesh node behind the Mesh tool (protocol, encryption, BlueZ)
   templates/      one page per tool, all extend base.html
   static/         app.css, app.js (shared button behaviour)
   scripts/        bash/python helpers that do the device work; usable on their own

@@ -25,6 +25,7 @@ DEFAULTS = {
     "LINKDECK_VOICE_PYTHON": "",            # python that has faster-whisper, if not this one
     "LINKDECK_VOICE_MODEL": "base.en",
     "LINKDECK_OBSERVATORY_URL": "http://127.0.0.1:8765",   # Observatory for Syncthing, on this machine
+    "LINKDECK_MESH_NICKNAME": "",           # name shown to others on the Bluetooth mesh; empty = anonXXXX
 }
 
 

@@ -20,6 +20,7 @@ Ubuntu + GrapheneOS, so that is the best-tested pair.
 | 🎬 **Studio** | Take photos / record video and audio with the camera of whatever device has the page open; tagged, searchable media library | browser only |
 | 📷 **Camera** | Photos and recordings from the PC webcam, the phone's front and back cameras, the PC screen and the phone screen | `ffmpeg`, `scrcpy`, `adb` |
 | 📱 **Phone** | Phone sound through the PC speakers, two-way talk, phone mic on the PC, mirror the phone screen, PC screen on the phone (RDP), ring the phone, send it text, links and the clipboard | `bluetoothctl`, `pactl`, `scrcpy`, `adb`, `kdeconnect-cli` |
+| 📡 **Mesh** | Message people nearby over Bluetooth with no internet: the PC becomes a node on the open [bitchat](https://bitchat.free) mesh, so it talks to the bitchat apps for Android and iPhone and relays for them. Public chat and end-to-end encrypted private messages. Off until you switch it on | BlueZ, `python3-gi`, `python3-cryptography` |
 | 🎙️ **Claude** | Type or dictate a request and [Claude Code](https://claude.com/claude-code) carries it out on the PC; health summary; start a remote-control session | `claude`, optional `faster-whisper` |
 
 Every tool is optional. The home page tells you which programs a tool is missing.
@@ -30,6 +31,7 @@ Every tool is optional. The home page tells you which programs a tool is missing
 git clone https://github.com/JesuscoinsIII/linkdeck.git
 cd linkdeck
 pip install -e .            # or: sudo apt install python3-flask   (Flask is the only dependency)
+                            # Mesh tool as well: pip install -e ".[mesh]", or python3-cryptography + python3-gi
 
 mkdir -p ~/.config/linkdeck
 cp linkdeck.env.example ~/.config/linkdeck/linkdeck.env   # then fill in your phone's details

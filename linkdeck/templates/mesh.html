@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Mesh · LinkDeck{% endblock %}
+{% block main %}
+<h1>Mesh</h1>
+{% if missing %}
+<section class="panel"><p class="warn">{{ missing }}</p></section>
+{% endif %}
+<section class="panel">
+  <div class="row wrap">
+    <strong id="status">…</strong>
+    <span id="detail" class="dim small"></span>
+  </div>
+  <div class="row wrap">
+    <button id="on" class="go" data-post="{{ url_for('mesh.start') }}" data-out="out">Go on the mesh</button>
+    <button id="off" class="quiet" data-post="{{ url_for('mesh.stop') }}" data-out="out" hidden>Leave the mesh</button>
+  </div>
+  <pre id="out" class="out" hidden></pre>
+  <p class="dim small">Talks to anyone within Bluetooth range who runs the free
+  <a href="https://bitchat.free" rel="noopener">bitchat</a> app (Android, iPhone), with no internet and no account.
+  Every device passes messages on, so they travel further than one radio reaches. While on, this computer
+  advertises itself over Bluetooth under the name below.</p>
+</section>
+
+<section class="panel chat">
+  <div class="row wrap" id="rooms"></div>
+  <div id="log" class="chatlog" aria-live="polite"></div>
+  <form id="form" class="row">
+    <input id="text" autocomplete="off" maxlength="2000" placeholder="Message everyone nearby…">
+    <button class="primary">Send</button>
+  </form>
+  <p id="hint" class="dim small"></p>
+</section>
+
+<details class="panel">
+  <summary>This computer on the mesh</summary>
+  <dl class="facts">
+    <dt>Name</dt><dd id="me-nick">–</dd>
+    <dt>Id</dt><dd id="me-id">–</dd>
+    <dt>Fingerprint</dt><dd id="me-fp" style="overflow-wrap:anywhere">–</dd>
+  </dl>
+  <p class="dim small">Set the name with <code>LINKDECK_MESH_NICKNAME</code>. To be sure a private chat is with the right person,
+  compare this fingerprint with what their bitchat app shows for you. Messages are kept in memory only and are gone when
+  LinkDeck restarts.</p>
+</details>
+{% endblock %}
+{% block script %}
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const stateUrl = {{ url_for('mesh.state')|tojson }}, sendUrl = {{ url_for('mesh.send')|tojson }};
+  const messages = new Map();          // uid -> message
+  const unread = new Map();            // room -> count
+  let since = 0, room = '', peers = [], running = false;
+  const roomOf = m => m.kind === 'private' ? m.peer : '';
+  const marks = {sending: '…', sent: '✓', delivered: '✓✓', read: '✓✓ read', failed: 'not sent'};
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function drawRooms() {
+    const box = $('rooms');
+    box.replaceChildren();
+    const add = (id, label, cls) => {
+      const b = el('button', (id === room ? 'primary' : 'quiet') + (cls ? ' ' + cls : ''), label + (unread.get(id) ? ' (' + unread.get(id) + ')' : ''));
+      b.type = 'button';
+      b.onclick = () => { room = id; unread.delete(id); drawRooms(); drawLog(); $('text').focus(); };
+      box.append(b);
+    };
+    add('', 'Everyone nearby');
+    for (const p of peers) add(p.id, (p.secure ? '🔒 ' : '') + p.nick + (p.online ? '' : ' (gone)'), p.online ? '' : 'gone');
+    const who = peers.find(p => p.id === room);
+    $('text').placeholder = room ? 'Private message to ' + (who ? who.nick : 'them') + '…' : 'Message everyone nearby…';
+    $('text').maxLength = room ? 255 : 2000;
+    $('hint').textContent = room
+      ? 'Private: encrypted end to end, only ' + (who ? who.nick : 'they') + ' can read it. Up to 255 bytes.'
+      : 'Public: everyone on the mesh nearby can read this.';
+  }
+
+  function drawLog() {
+    const log = $('log'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.replaceChildren();
+    const mine = [...messages.values()].filter(m => roomOf(m) === room).sort((a, b) => a.uid - b.uid);
+    if (!mine.length) log.append(el('p', 'dim small', running ? 'Nothing here yet.' : 'The mesh is off.'));
+    for (const m of mine) {
+      const row = el('div', 'msg' + (m.mine ? ' mine' : ''));
+      const time = new Date(m.ts * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+      row.append(el('div', 'who', (m.mine ? 'You' : m.nick) + ' · ' + time + (m.mine && marks[m.state] ? ' · ' + marks[m.state] : '')));
+      row.append(el('div', 'body', m.text));
+      if (m.state === 'failed') row.classList.add('failed');
+      log.append(row);
+    }
+    if (atEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  async function poll() {
+    const j = await linkdeckCall(stateUrl + '?since=' + since, 'GET');
+    if (j && j.ok) {
+      running = j.running; peers = j.peers; since = j.seq || since;
+      for (const m of j.messages) {
+        if (!messages.has(m.uid) && !m.mine && roomOf(m) !== room) unread.set(roomOf(m), (unread.get(roomOf(m)) || 0) + 1);
+        messages.set(m.uid, m);
+      }
+      const online = peers.filter(p => p.online).length;
+      $('status').textContent = running ? 'On the mesh' : 'Off';
+      $('status').className = running ? '' : 'dim';
+      $('detail').textContent = j.error ? j.error : running
+        ? online + (online === 1 ? ' person' : ' people') + ' nearby · ' + j.links + ' Bluetooth link' + (j.links === 1 ? '' : 's') : '';
+      $('detail').className = j.error ? 'bad small' : 'dim small';
+      $('on').hidden = running; $('off').hidden = !running;
+      if (j.me) { $('me-nick').textContent = j.me.nick; $('me-id').textContent = j.me.id; $('me-fp').textContent = j.me.fingerprint.match(/.{1,4}/g).join(' '); }
+      if (room && !peers.some(p => p.id === room)) room = '';
+      drawRooms(); drawLog();
+    }
+  }
+
+  $('form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const text = $('text').value.trim();
+    if (!text) return;
+    const j = await linkdeckCall(sendUrl, 'POST', {text, to: room});
+    const out = $('out');
+    if (j.ok) { $('text').value = ''; out.hidden = true; }
+    else { out.hidden = false; out.textContent = j.output; out.className = 'out is-bad'; }
+    poll();
+  });
+  document.addEventListener('click', ev => { if (ev.target.closest('#on,#off')) setTimeout(poll, 1500); });
+  poll();
+  setInterval(() => { if (!document.hidden) poll(); }, 2000);
+})();
+</script>
+{% endblock %}
